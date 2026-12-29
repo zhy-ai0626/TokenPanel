@@ -1,0 +1,144 @@
+import Foundation
+
+struct EngineError: LocalizedError {
+    var text: String
+    var errorDescription: String? { text }
+}
+
+/// Runs the bundled tokscale. Reports run with every network call blocked by macOS, so nothing can be uploaded.
+struct Engine {
+    var binary: URL
+    var home = FileManager.default.homeDirectoryForCurrentUser
+
+    static func bundled() -> Engine? {
+        // The variable is only for the check programs in scripts/, which have no engine inside.
+        let inside = Bundle.main.resourceURL?.appendingPathComponent("engine/tokscale")
+        let given = ProcessInfo.processInfo.environment["TOKENPANEL_ENGINE"].map { URL(fileURLWithPath: $0) }
+        return [inside, given].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }.map { Engine(binary: $0) }
+    }
+
+    /// tokscale files usage under the time zone in its settings, so "today" follows that zone.
+    var zone: TimeZone {
+        struct Settings: Decodable { struct Scanner: Decodable { var bucketTimezone: String? }; var scanner: Scanner? }
+        let file = home.appendingPathComponent(".config/tokscale/settings.json")
+        if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Settings.self, from: d),
+           let name = s.scanner?.bucketTimezone, let zone = TimeZone(identifier: name) { return zone }
+        return .current
+    }
+
+    /// No network, and no asking other programs to do it: no Apple events, no opening of links or apps.
+    static let offlineRules = "(version 1)(allow default)(deny network*)(deny appleevent-send)(deny lsopen)"
+
+    private static let lock = NSLock()
+    private static var running: Set<Process> = []
+    private static var quitting = false
+
+    static func scratchName() -> String { "TokenPanel-\(getpid())-\(UUID().uuidString)" }
+
+    /// Removes what a report left behind when the app quit in the middle of it: this process's files and those of
+    /// processes that are gone. Another copy that is still counting keeps its own.
+    static func cleanUp() {
+        let folder = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix("TokenPanel-") {
+            let owner = Int32(name.split(separator: "-").dropFirst().first ?? "") ?? 0
+            if owner > 0 && owner != getpid() && kill(owner, 0) == 0 { continue }
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// Called when the app quits, so that nothing keeps running without it.
+    static func stopAll() {
+        lock.lock(); defer { lock.unlock() }
+        quitting = true
+        for p in running where p.isRunning { signal(p, SIGKILL) }
+    }
+
+    /// Every program starts here, so that none can slip in while the app is quitting.
+    static func launch(_ p: Process) throws {
+        lock.lock(); defer { lock.unlock() }
+        if quitting { throw EngineError(text: "App 正在退出。") }
+        try p.run()
+        running.insert(p)
+    }
+
+    /// Only for tests, which go on after trying `stopAll`.
+    static func reopen() { lock.lock(); quitting = false; lock.unlock() }
+
+    /// Ends a program and those it started: Process gives each one a group of its own.
+    static func stop(_ p: Process) {
+        signal(p, SIGTERM)
+        let until = Date().addingTimeInterval(2)
+        while p.isRunning && Date() < until { Thread.sleep(forTimeInterval: 0.05) }
+        signal(p, SIGKILL)
+        lock.lock(); running.remove(p); lock.unlock()
+    }
+
+    private static func signal(_ p: Process, _ s: Int32) {
+        // The group can outlive the program itself.
+        if kill(-p.processIdentifier, s) != 0 && p.isRunning { kill(p.processIdentifier, s) }
+    }
+
+    @discardableResult
+    private func run(_ args: [String], online: Bool = false, seconds: Double = 90) throws -> Data {
+        let p = Process()
+        if online {
+            p.executableURL = binary
+            p.arguments = args
+        } else {
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            p.arguments = ["-p", Engine.offlineRules, binary.path] + args
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(Engine.scratchName())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Output goes to files: a full pipe would block the engine.
+        let outFile = folder.appendingPathComponent("out"), errFile = folder.appendingPathComponent("err")
+        for f in [outFile, errFile] { FileManager.default.createFile(atPath: f.path, contents: nil) }
+        let out = try FileHandle(forWritingTo: outFile), err = try FileHandle(forWritingTo: errFile)
+        defer { try? out.close(); try? err.close() }
+        p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
+        p.currentDirectoryURL = folder
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        try Engine.launch(p)
+        defer { Engine.lock.lock(); Engine.running.remove(p); Engine.lock.unlock() }
+        if done.wait(timeout: .now() + max(1, seconds)) == .timedOut {
+            p.terminate()
+            if done.wait(timeout: .now() + 2) == .timedOut { kill(p.processIdentifier, SIGKILL); done.wait() }
+            throw EngineError(text: "统计超过 \(Int(max(1, seconds))) 秒没有完成，已停止。")
+        }
+        guard p.terminationStatus == 0 else {
+            let h = try? FileHandle(forReadingFrom: errFile)
+            let size = (try? h?.seekToEnd()) ?? 0
+            try? h?.seek(toOffset: size > 600 ? size - 600 : 0)
+            let text = String(decoding: (try? h?.readToEnd()) ?? Data(), as: UTF8.self)
+            throw EngineError(text: "统计程序出错（\(p.terminationStatus)）：" + text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return try Data(contentsOf: outFile)
+    }
+
+    /// Reads all usage. Blocks for a few seconds; call it off the main thread.
+    func load(now: Date = Date(), limit: Double = 120) throws -> Snapshot {
+        let deadline = Date().addingTimeInterval(limit)
+        func left() -> Double { deadline.timeIntervalSinceNow }
+        let graph = FileManager.default.temporaryDirectory.appendingPathComponent(Engine.scratchName() + ".json")
+        defer { try? FileManager.default.removeItem(at: graph) }
+        try run(["graph", "--offline", "--no-spinner", "--output", graph.path], seconds: left())
+        let data = try Data(contentsOf: graph)
+        var snap = Snapshot(days: try readDays(data), updated: now)
+
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = wallClock.timeZone; f.dateFormat = "yyyy-MM-dd"
+        let since = f.string(from: wallTime(now, in: zone).addingTimeInterval(-86400))
+        let withoutPrice = try modelsWithoutPrice(data)
+        let recent = Set(try clientNames(data).filter { $0.date >= since }.map(\.client)).sorted()
+        for client in recent {
+            let hours = try run(["hourly", "--json", "--offline", "--no-spinner", "--since", since, "-c", client], seconds: left())
+            snap.hours += try readHours(hours, client: client, withoutPrice: withoutPrice)
+        }
+        return snap
+    }
+
+    /// The only step that goes online: downloads public price lists.
+    func refreshPrices() throws { try run(["pricing", "refresh", "--no-spinner"], online: true) }
+}

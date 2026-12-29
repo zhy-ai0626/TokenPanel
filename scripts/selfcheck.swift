@@ -1,0 +1,75 @@
+import SwiftUI
+// Opens the real window and menu bar panel, clicks and hovers like a person, and saves what they show.
+@main struct SelfCheck {
+    @MainActor static func main() {
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+        let app = NSApplication.shared, d = AppDelegate()
+        app.delegate = d; app.setActivationPolicy(.accessory)
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+        func save(_ v: NSView, _ name: String) {
+            let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: rep)
+            try! rep.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent(name + ".png"))
+        }
+        func say(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what) }
+        Task { @MainActor in
+            await wait(1)
+            for _ in 0..<60 where d.store.busy { await wait(0.5) }
+            for _ in 0..<60 where !d.store.asking.isEmpty { await wait(0.5) }
+            let w = d.window!, v = w.contentView!
+            say(!d.store.shownAgents.isEmpty && d.store.shownAgents.allSatisfy { d.store.quotas[$0] != nil || d.store.problems[$0] != nil }, "every tool answered: \(d.store.quotas.keys.map(\.name).sorted())")
+            save(v, "live-0-quotas")
+            d.store.pie = true; await wait(0.8); save(v, "live-0-quotas-pie"); say(abs(v.bounds.height - d.store.fullHeight) < 2, "pies with all limits need no scrolling: \(v.bounds.height)")
+            d.store.pie = false; await wait(0.8)
+            if let q = d.store.quotas[.codex] {
+                var old = q; old.seen = q.seen.addingTimeInterval(-9000); old.limits[0].used = 0.01
+                d.store.take(.success(old), from: .codex); say(d.store.quotas[.codex] == q, "an older record does not replace a newer answer")
+                d.store.take(.failure(.failed), from: .codex); say(d.store.quotas[.codex] == q, "a passing failure keeps the last figures")
+            }
+            let one = d.store.shownAgents[0]; d.store.hidden = [one]; await wait(0.3); say(!d.store.shownAgents.contains(one) && Store(engine: nil).hidden == [one], "a tool switched off stays off")
+            // Without the card the rest of the page is always at the same place.
+            d.store.hidden = Set(Agent.allCases); await wait(0.6)
+            func click(_ x: Double, _ y: Double) async {   // from the top left
+                let p = NSPoint(x: x, y: v.bounds.height - y)
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    w.sendEvent(NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                    await wait(0.1)
+                }
+                await wait(0.5)
+            }
+            say(NSApp.activationPolicy() == .regular, "in the Dock")
+            d.store.dock = false; await wait(0.8); say(NSApp.activationPolicy() == .accessory && w.isVisible, "out of the Dock, window still there")
+            d.store.dock = true; await wait(0.8); say(NSApp.activationPolicy() == .regular && w.isVisible, "and back")
+            say(d.store.error == nil && d.store.snap != nil, "figures loaded")
+            say(w.isVisible, "window shows when the app opens")
+            save(v, "live-1-open")
+            await click(138, 72); say(d.store.span == .week, "7 天"); save(v, "live-2-week")
+            await click(490, 215); say(d.store.byCost, "费用"); save(v, "live-3-cost")
+            await click(100, 522); say(d.store.only != nil, "a tool row filters: \(d.store.only?.name ?? "-")"); save(v, "live-4-filter")
+            d.store.only = nil; d.store.span = .month; await wait(0.6)
+            let tall = v.bounds.height, area = { v.subviews.first.map { _ in d.store.fullHeight } ?? 0 }
+            await click(500, 72); say(d.store.pie, "the switch shows pies"); await wait(0.6); save(v, "live-6-pie")
+            say(v.bounds.height < tall, "pies make the window smaller: \(tall) -> \(v.bounds.height)")
+            say(abs(v.bounds.height - area()) < 2, "and nothing needs scrolling: contents \(area())")
+            let most = d.store.report?.tools.first?.tool
+            let ringY = v.bounds.height - 239
+            await click(175, ringY); say(most != nil && d.store.only == most, "the largest slice filters: \(d.store.only?.name ?? "-")"); save(v, "live-6b-pie-filter")
+            await click(175, ringY); say(d.store.only == nil, "a second click shows everything again"); d.store.only = nil
+            await click(230, ringY - 65); await click(488, ringY - 65); save(v, "live-6c-ring-cost")
+            d.store.span = .last24h; await wait(0.8); save(v, "live-7-pie-day"); say(abs(v.bounds.height - area()) < 2, "the window follows its contents: \(v.bounds.height)")
+            d.store.span = .month; await wait(0.6)
+            d.item.button!.performClick(nil); await wait(1); let pv = d.popover.contentViewController!.view; save(pv, "live-8-popover-pie")
+            say(abs(pv.bounds.height - area()) < 2 && pv.bounds.height <= 680, "menu bar panel with pies: \(pv.bounds.height)"); d.item.button!.performClick(nil); await wait(0.6)
+            d.store.pie = false; await wait(1); say(abs(v.bounds.height - tall) < 2, "bars bring the old size back: \(v.bounds.height)"); save(v, "live-9-bars")
+            let b = d.item.button!
+            say(b.window != nil && b.title.count > 1, "menu bar icon with text\(b.title), at \(b.window?.frame ?? .zero)")
+            b.performClick(nil); await wait(1)
+            say(d.popover.isShown, "clicking the icon opens the panel")
+            save(d.popover.contentViewController!.view, "live-5-popover")
+            b.performClick(nil); await wait(0.6); say(!d.popover.isShown, "clicking again closes it")
+            w.performClose(nil); await wait(0.3); say(!w.isVisible, "the window closes and the app keeps running")
+            _ = d.applicationShouldHandleReopen(app, hasVisibleWindows: false); await wait(0.3); say(w.isVisible, "opening the app again brings it back")
+            exit(0)
+        }
+        withExtendedLifetime(d) { app.run() }
+    }
+}
