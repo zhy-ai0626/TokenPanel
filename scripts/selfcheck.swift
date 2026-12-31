@@ -70,7 +70,24 @@ import SwiftUI
             await click(175, ringY); say(most != nil && d.store.only == most, "the largest slice filters: \(d.store.only?.name ?? "-")"); save(v, "live-6b-pie-filter")
             await click(175, ringY); say(d.store.only == nil, "a second click shows everything again"); d.store.only = nil
             await click(230, ringY - 65); await click(488, ringY - 65); save(v, "live-6c-ring-cost")
-            d.store.span = .last24h; await wait(0.8); save(v, "live-7-pie-day"); say(abs(v.bounds.height - area()) < 2, "the window follows its contents: \(v.bounds.height)")
+            say(d.store.snap?.last == nil, "the 24 hours are not counted by model before they are looked at")
+            d.store.span = .last24h; let began = Date()
+            while d.store.snap?.last == nil && Date().timeIntervalSince(began) < 20 { await wait(0.1) }
+            let r = d.store.report!, sum = (r.models ?? []).reduce(0) { $0 + $1.usage.total }
+            say(sum > 0 && sum == r.total.total, "the 24 hours by model after \(String(format: "%.1f", Date().timeIntervalSince(began))) s: \((r.models ?? []).map(\.name))")
+            // From here on the models must never vanish: the window is hidden and shown again, with a report on opening.
+            var gone = 0, watch = true
+            let watcher = Task { while watch { if d.store.snap?.last == nil { gone += 1 }; await wait(0.02) } }
+            let first = d.store.snap!.updated
+            w.orderOut(nil); await wait(0.4); d.store.refresh(); w.makeKeyAndOrderFront(nil)
+            while d.store.snap!.updated == first && Date().timeIntervalSince(began) < 40 { await wait(0.05) }
+            await wait(0.3); watch = false; await watcher.value
+            say(d.store.snap!.updated > first && gone == 0, "a report that begins while the panel opens brings the models along (\(gone))")
+            d.store.span = .month; await wait(0.2); d.store.dayTried = nil; d.store.snap!.last = nil; d.store.snap!.updated = Date().addingTimeInterval(-600); let old = d.store.snap!.updated
+            d.store.span = .last24h; await wait(0.3); say(d.store.busy, "with an older report everything is counted again")
+            while d.store.snap!.updated == old && Date().timeIntervalSince(began) < 60 { await wait(0.05) }
+            let again = d.store.report!; say((again.models ?? []).reduce(0) { $0 + $1.usage.total } == again.total.total && again.models != nil, "and the models come with it")
+            await wait(0.8); save(v, "live-7-pie-day"); say(abs(v.bounds.height - area()) < 2, "the window follows its contents: \(v.bounds.height)")
             d.store.span = .month; await wait(0.6)
             d.item.button!.performClick(nil); await wait(1); let pv = d.popover.contentViewController!.view; save(pv, "live-8-popover-pie")
             say(abs(pv.bounds.height - area()) < 2 && pv.bounds.height <= 680, "menu bar panel with pies: \(pv.bounds.height)"); d.item.button!.performClick(nil); await wait(0.6)

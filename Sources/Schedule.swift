@@ -24,6 +24,13 @@ enum Schedule {
         return lowPower ? base * 2 : base
     }
 
+    /// Whether a report is due before its interval is over: the day has changed since the last one, or, while someone looks
+    /// at the 24 hours, their last hour has ended. One attempt only; if it fails, the interval applies again. All times are wall-clock.
+    static func early(updated: Date, tried: Date, hoursEnd: Date?, now: Date) -> Bool {
+        let midnight = wallClock.startOfDay(for: now)
+        return (updated < midnight && tried < midnight) || hoursEnd.map { $0 <= now && tried < $0 } == true
+    }
+
     /// Whether opening the panel reports usage, and how.
     static func openUsage(age: TimeInterval?, failed: Bool) -> Speed {
         guard let age else { return .full }

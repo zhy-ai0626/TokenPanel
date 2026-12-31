@@ -68,9 +68,36 @@ struct Entry {
     var usage: Usage
 }
 
+/// The 24 hours up to the end of the current one, by model. The engine's hourly report names the models of an hour but
+/// not what each used, so its daily report is asked in a time zone where a day begins just when these hours do.
+struct LastDay {
+    var end: Date   // wall-clock time
+    var entries: [Entry]
+
+    struct Window: Equatable {
+        var end: Date
+        /// The other time zone, and the date these hours have there.
+        var zone: String, date: String
+    }
+    /// nil where no zone fits: the hours do not begin on the hour elsewhere (India), or the clocks change within them.
+    static func window(_ now: Date, in zone: TimeZone) -> Window? {
+        let end = wallClock.dateInterval(of: .hour, for: wallTime(now, in: zone))!.end
+        let offset = zone.secondsFromGMT(for: now)
+        let last = end.addingTimeInterval(-Double(offset)), first = last.addingTimeInterval(-86400)
+        guard zone.secondsFromGMT(for: first) == offset, zone.secondsFromGMT(for: last.addingTimeInterval(-1)) == offset,
+              Int(first.timeIntervalSince1970) % 3600 == 0 else { return nil }
+        let hour = Int(first.timeIntervalSince1970) / 3600 % 24
+        let ahead = hour <= 12 ? -hour : 24 - hour   // Hours ahead of UTC; the names of these zones count the other way.
+        let name = ahead == 0 ? "Etc/GMT" : ahead < 0 ? "Etc/GMT+\(-ahead)" : "Etc/GMT-\(ahead)"
+        return Window(end: end, zone: name, date: parser("yyyy-MM-dd").string(from: first.addingTimeInterval(Double(ahead) * 3600)))
+    }
+}
+
 struct Snapshot {
     var days: [Entry] = []
     var hours: [Entry] = []
+    /// Only counted while someone looks at the 24 hours.
+    var last: LastDay?
     var updated = Date.distantPast
 }
 
@@ -106,7 +133,7 @@ struct Report {
     var total = Usage()
     var buckets: [Bucket] = []
     var tools: [(tool: Tool, usage: Usage)] = []
-    /// nil when the span has no per-model figures (the engine's hourly report has none).
+    /// nil when the span has no per-model figures: the last 24 hours without `Snapshot.last`.
     /// `tool` is the one that used the model most over the whole history, so a model keeps its colour.
     var models: [(name: String, usage: Usage, tool: Tool)]?
     var unit = Calendar.Component.hour
@@ -125,7 +152,10 @@ func makeReport(_ snap: Snapshot, span: Span, only: Tool?, now: Date) -> Report 
     let calendar = wallClock
     let today = calendar.startOfDay(for: now)
     let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
-    let thisHour = calendar.dateInterval(of: .hour, for: now)!.start
+    var thisHour = calendar.dateInterval(of: .hour, for: now)!.start
+    // When a new hour begins, the 24 hours stay as they were counted until the next report, which follows at once.
+    let last = span == .last24h ? snap.last.flatMap { (0...3600).contains(thisHour.addingTimeInterval(3600).timeIntervalSince($0.end)) ? $0 : nil } : nil
+    if let last { thisHour = last.end.addingTimeInterval(-3600) }
 
     let from: Date
     switch span {
@@ -137,8 +167,8 @@ func makeReport(_ snap: Snapshot, span: Span, only: Tool?, now: Date) -> Report 
     let end = span == .last24h ? thisHour.addingTimeInterval(3600) : tomorrow
     func inSpan(_ e: Entry) -> Bool { e.start >= from && e.start < end }
 
-    // Totals: whole days come from the daily report, the rolling 24 hours from the hourly one.
-    let counted = (span == .last24h ? snap.hours : snap.days).filter(inSpan)
+    // Totals: whole days come from the daily report, the rolling 24 hours from their own or else the hourly one.
+    let counted = last?.entries ?? (span == .last24h ? snap.hours : snap.days).filter(inSpan)
     var byTool: [Tool: Usage] = [:], byModel: [String: Usage] = [:]
     for e in counted {
         byTool[e.tool, default: Usage()] += e.usage
@@ -148,7 +178,7 @@ func makeReport(_ snap: Snapshot, span: Span, only: Tool?, now: Date) -> Report 
     }
     report.tools = byTool.filter { $0.value.total > 0 }.map { ($0.key, $0.value) }
         .sorted { ($0.usage.total, $1.tool.rawValue) > ($1.usage.total, $0.tool.rawValue) }
-    if span != .last24h {
+    if span != .last24h || last != nil {
         var users: [String: [Tool: Int]] = [:]
         for e in snap.days { if let m = e.model { users[m, default: [:]][e.tool, default: 0] += e.usage.total } }
         func mainTool(_ m: String) -> Tool {

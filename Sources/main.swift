@@ -4,13 +4,14 @@ import AppKit
 func dump() -> Never {
     do {
         guard let engine = Engine.bundled() else { throw EngineError(words: Words("no engine", "no engine")) }
-        let snap = try engine.load(), now = wallTime(Date(), in: engine.zone)
+        let snap = try engine.load(last: { true }), now = wallTime(Date(), in: engine.zone)
         var out: [String: Any] = [:]
         for s in Span.allCases {
             let r = makeReport(snap, span: s, only: nil, now: now)
             var bars = 0
             r.buckets.forEach { $0.parts.values.forEach { bars += $0.total } }
             out[s.rawValue] = ["total": r.total.total, "cost": r.total.cost, "requests": r.total.requests, "bars": bars, "columns": r.buckets.count,
+                               "models": Dictionary((r.models ?? []).map { ($0.name, $0.usage.total) }) { $1 },
                                "tools": Dictionary(uniqueKeysWithValues: r.tools.map { ($0.tool.rawValue, $0.usage.total) })] as [String: Any]
         }
         print(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))

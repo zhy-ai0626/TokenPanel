@@ -20,7 +20,7 @@ final class Store: ObservableObject {
     @Published var busy = false
     @Published var now = Date()
     @Published var only: Tool?
-    @Published var span: Span { didSet { UserDefaults.standard.set(span.rawValue, forKey: "span") } }
+    @Published var span: Span { didSet { UserDefaults.standard.set(span.rawValue, forKey: "span"); countLastDay() } }
     @Published var byCost: Bool { didSet { UserDefaults.standard.set(byCost, forKey: "byCost") } }
     /// The shares by tool and model as pies instead of bars; the panel is then shorter.
     @Published var pie: Bool { didSet { UserDefaults.standard.set(pie, forKey: "pie"); resized?() } }
@@ -47,6 +47,12 @@ final class Store: ObservableObject {
     private var pace = Pace(), paces: [Agent: Pace] = [:]
     /// The running report is a slow one, which the refresh button can speed up.
     @Published private(set) var quietly = false
+    /// The last 24 hours are being counted by model.
+    @Published private(set) var countingDay = false
+    var dayTried: Date?
+    /// In some time zones, and when the clocks change, the 24 hours cannot be counted by model.
+    var dayPossible: Bool { LastDay.window(Date(), in: zone) != nil }
+    private var wantsDay: Bool { span == .last24h && onScreen?() == true }
 
     init(engine: Engine?) {
         self.engine = engine
@@ -115,10 +121,10 @@ final class Store: ObservableObject {
         changed?()   // After midnight the menu bar must not keep yesterday's figure.
         if let every = Schedule.autoInterval(visible: shown, menuBar: menuBar, lowPower: lowPower) {
             if shown { askQuotas { ($0 ?? .infinity) >= every ? .quiet : .skip } }
-            let newDay = snap.map { !wallClock.isDate(wall($0.updated), inSameDayAs: wall(Date())) } ?? false
-            let old = age(tried) ?? .infinity
-            if old >= every || (newDay && old > 60) { refresh(quiet: true) }
+            let early = snap.map { Schedule.early(updated: wall($0.updated), tried: wall(tried ?? .distantPast), hoursEnd: wantsDay ? $0.last?.end : nil, now: wall(Date())) } ?? false
+            if early || (age(tried) ?? .infinity) >= every { refresh(quiet: true) }
         }
+        countLastDay()
         reschedule()
     }
 
@@ -137,7 +143,9 @@ final class Store: ObservableObject {
                     // One price list can fail while the others arrive, so the figures are worked out again either way.
                     var problem: Words?
                     if prices { do { try engine.refreshPrices() } catch { problem = Words(error) } }
-                    return (try engine.load(pace: pace), engine.zone, problem)
+                    // Asked only when the report gets there: a panel that is just opening is not on screen yet.
+                    let day = { DispatchQueue.main.sync { MainActor.assumeIsolated { self.wantsDay } } }
+                    return (try engine.load(pace: pace, last: day), engine.zone, problem)
                 }
             }.value
             switch result {
@@ -149,6 +157,23 @@ final class Store: ObservableObject {
                 error = Words(e)   // The last good figures stay on screen.
             }
             now = Date(); busy = false; quietly = false; changed?(); reschedule()
+            countLastDay()
+        }
+    }
+
+    /// Counts the last 24 hours by model, which costs one more run: only when someone looks at them and the report has not brought them.
+    private func countLastDay() {
+        guard wantsDay, dayPossible, !busy, !countingDay, let engine, let s = snap, s.last == nil else { return }
+        if let t = dayTried, t > s.updated, age(t)! < Schedule.visibleReport { return }   // It has just failed.
+        dayTried = Date()
+        // With an older report the total would hold usage that the columns lack, so everything is counted again.
+        if age(s.updated)! > 60 { refresh(); return }
+        countingDay = true
+        Task {
+            let last = await Task.detached(priority: .utility) { try? engine.lastDay() }.value
+            countingDay = false
+            // A report that began meanwhile brings figures of its own.
+            if let last, snap?.updated == s.updated { now = Date(); snap?.last = last }
         }
     }
 

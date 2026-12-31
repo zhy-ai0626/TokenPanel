@@ -39,7 +39,29 @@ check(report(.today).total.total == 9, "today only")
 check(report(.today).buckets.count == 24, "today has 24 hours")
 check(report(.last24h).total.total == 69, "the rolling day starts at 01:00 yesterday, so 00:00 is out")
 check(report(.last24h).buckets.count == 24 && report(.last24h).buckets.last!.start == at("2026-12-30 00:00"), "24 columns, ending with this hour")
-check(report(.last24h).models == nil && report(.today).models != nil, "no per-model figures for 24 hours")
+check(report(.last24h).models == nil && report(.today).models != nil, "no per-model figures for 24 hours without their own count")
+
+// The last 24 hours by model
+var full = snap
+full.last = LastDay(end: at("2026-12-30 01:00"), entries: [("opus", Tool.claude, 60), ("gpt", .codex, 7), ("haiku", .claude, 9)].map { Entry(start: at("2026-12-29 01:00"), tool: $1, model: $0, usage: Usage(input: $2, requests: 1, cost: 1)) })
+func rolling(_ t: Tool?, _ time: String) -> Report { makeReport(full, span: .last24h, only: t, now: at(time)) }
+check(rolling(nil, "2026-12-30 00:56").models?.map(\.name) == ["opus", "haiku", "gpt"] && rolling(nil, "2026-12-30 00:56").total.total == 76, "models of the last 24 hours, and a total that fits them")
+check(rolling(.codex, "2026-12-30 00:56").models?.map(\.name) == ["gpt"] && rolling(.codex, "2026-12-30 00:56").tools.count == 2, "a filter works there too")
+check(rolling(nil, "2026-12-30 01:03").buckets.last!.start == at("2026-12-30 00:00") && rolling(nil, "2026-12-30 01:03").models?.count == 3, "in a new hour the counted hours stay until the next report")
+check(rolling(nil, "2026-12-30 02:03").models == nil && rolling(nil, "2026-12-30 02:03").buckets.last!.start == at("2026-12-30 02:00"), "but not longer")
+check(makeReport(full, span: .today, only: nil, now: now).total.total == 9, "other spans do not use them")
+func window(_ time: String, _ zone: String) -> LastDay.Window? { LastDay.window(at(time), in: TimeZone(identifier: zone)!) }   // `time` is UTC
+check(window("2026-12-31 08:20", "Asia/Kuala_Lumpur") == .init(end: at("2026-12-31 17:00"), zone: "Etc/GMT+9", date: "2026-12-30"), "16:20 in Kuala Lumpur")
+for zone in ["Asia/Shanghai", "UTC", "America/New_York", "Pacific/Kiritimati"] {
+    for h in 0..<24 {
+        let t = at("2026-12-30 00:30").addingTimeInterval(Double(h) * 3600), z = TimeZone(identifier: zone)!, w = LastDay.window(t, in: z)!
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"; f.timeZone = TimeZone(identifier: w.zone)
+        // That day must begin 24 hours before the end of the current hour.
+        check(f.timeZone != nil && f.date(from: w.date + " 00:00") == t.addingTimeInterval(1800 - 86400) && w.end == wallTime(t, in: z).addingTimeInterval(1800), "\(zone), hour \(h): \(w)")
+    }
+}
+check(window("2026-12-30 08:20", "Asia/Kolkata") == nil, "no zone fits half hours")
+check(window("2026-03-08 12:20", "America/New_York") == nil && window("2026-03-10 12:20", "America/New_York") != nil, "nor a day of 23 hours")
 check(report(.week).buckets.count == 7 && report(.week).buckets.first!.start == at("2026-12-24 00:00"), "seven days include today")
 check(report(.month).buckets.count == 30 && report(.quarter).buckets.count == 90, "30 and 90 days")
 check(report(.quarter).total.total == 113 + 18 + 9, "August is outside 90 days")
@@ -214,6 +236,28 @@ else echo '{"entries":[{"hour":"\(today) 00:00","input":5,"output":0,"cacheRead"
 """)
 let loaded = try good.load()
 check(loaded.days.count == 1 && loaded.hours.count == 1 && loaded.hours[0].tool == .claude, "a normal run")
+check(loaded.last == nil, "the last 24 hours are counted only on request")
+let conf = box.appendingPathComponent(".config/tokscale"), seen = box.appendingPathComponent("seen")
+try FileManager.default.createDirectory(at: conf.appendingPathComponent("cache"), withIntermediateDirectories: true)
+try Data("prices".utf8).write(to: conf.appendingPathComponent("cache/prices"))
+try Data("mine".utf8).write(to: conf.appendingPathComponent("custom-pricing.json"))
+let own = #"{"scanner":{"bucketTimezone":"Asia/Kuala_Lumpur","extraScanPaths":{"claude":["/x"]}},"modelAliases":{"a":"b"}}"#
+try Data(own.utf8).write(to: conf.appendingPathComponent("settings.json"))
+let dayly = try fake("""
+[ -n "$TOKSCALE_CONFIG_DIR" ] && { cat "$TOKSCALE_CONFIG_DIR/settings.json"; echo; cat "$TOKSCALE_CONFIG_DIR/cache/prices" "$TOKSCALE_CONFIG_DIR/custom-pricing.json"; echo " $6 $7 $8 $9"; } > '\(seen.path)'
+cat > "$5" <<< '{"contributions":[{"date":"2026-12-30","clients":[{"client":"claude","modelId":"m","tokens":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"reasoning":0},"cost":1,"messages":1}]}]}'
+""")
+let ld = try dayly.lastDay(now: at("2026-12-31 08:20"))
+check(ld?.end == at("2026-12-31 17:00") && ld?.entries.count == 1 && ld?.entries[0].model == "m" && ld?.entries[0].start == at("2026-12-30 17:00"), "the last 24 hours are read")
+let told = try String(contentsOf: seen, encoding: .utf8).split(separator: "\n")
+let set = try JSONSerialization.jsonObject(with: Data(told[0].utf8)) as! [String: Any], scan = set["scanner"] as! [String: Any]
+check(scan["bucketTimezone"] as? String == "Etc/GMT+9" && scan["extraScanPaths"] != nil && set["modelAliases"] != nil, "the other settings stay")
+check(told[1] == "pricesmine --since 2026-12-30 --until 2026-12-30", "with the user's prices, for that day only: \(told[1])")
+check(try String(contentsOf: conf.appendingPathComponent("settings.json"), encoding: .utf8) == own, "the user's settings are not touched")
+check(FileManager.default.fileExists(atPath: conf.appendingPathComponent("cache/prices").path), "nor is the cache removed with the temporary folder")
+try FileManager.default.removeItem(at: conf.appendingPathComponent("settings.json"))
+check(try good.load(last: { true }).last?.entries.count == 1, "a report brings them along, even without settings")
+check(try fake("if [ -n \"$TOKSCALE_CONFIG_DIR\" ]; then exit 1; fi; exec '\(good.binary.path)' \"$@\"").load(last: { true }).days.count == 1, "a failure there does not spoil the rest")
 check(failure(try fake("head -c 3000000 /dev/zero | tr '\\0' x >&2; echo THE END >&2; exit 3")).hasSuffix("THE END"), "a long error is cut to its end")
 check(failure(try fake("exit 0")) != "", "a run without a result is an error, not zero usage")
 
@@ -296,11 +340,20 @@ gone.executableURL = URL(fileURLWithPath: "/usr/bin/true"); try gone.run(); gone
 let other = Process(); other.executableURL = URL(fileURLWithPath: "/bin/sleep"); other.arguments = ["20"]; try other.run()
 let names = [gone.processIdentifier, getpid(), other.processIdentifier].map { "TokenPanel-\($0)-test" }
 for n in names { try Data().write(to: tmp.appendingPathComponent(n)) }
+let dead = tmp.appendingPathComponent(names[0] + "-folder")
+try FileManager.default.createDirectory(at: dead, withIntermediateDirectories: true)
+try FileManager.default.createSymbolicLink(at: dead.appendingPathComponent("cache"), withDestinationURL: conf.appendingPathComponent("cache"))
 Engine.cleanUp()
 check(names.map { FileManager.default.fileExists(atPath: tmp.appendingPathComponent($0).path) } == [false, false, true], "clean-up leaves a running copy's files alone")
+check(!FileManager.default.fileExists(atPath: dead.path) && FileManager.default.fileExists(atPath: conf.appendingPathComponent("cache/prices").path), "and removes only the link to the cache")
 other.terminate(); try FileManager.default.removeItem(at: tmp.appendingPathComponent(names[2]))
 
 // Schedule
+func early(_ updated: String, _ tried: String, _ end: String?, _ now: String) -> Bool { Schedule.early(updated: at(updated), tried: at(tried), hoursEnd: end.map(at), now: at(now)) }
+check(early("2026-12-30 10:50", "2026-12-30 10:50", "2026-12-30 11:00", "2026-12-30 11:00") && !early("2026-12-30 10:50", "2026-12-30 10:50", "2026-12-30 11:00", "2026-12-30 10:59"), "the 24 hours are counted anew when an hour ends")
+check(!early("2026-12-30 10:50", "2026-12-30 11:00", "2026-12-30 11:00", "2026-12-30 11:02"), "once, even if that fails")
+check(!early("2026-12-30 10:50", "2026-12-30 10:50", nil, "2026-12-30 11:02"), "and not while nobody looks at them")
+check(early("2026-12-29 23:50", "2026-12-29 23:50", nil, "2026-12-30 00:00") && !early("2026-12-29 23:50", "2026-12-30 00:00", nil, "2026-12-30 00:02"), "a new day likewise")
 check(Schedule.autoInterval(visible: true, menuBar: "tokens", lowPower: false) == 900, "visible: every 15 minutes")
 check(Schedule.autoInterval(visible: true, menuBar: "none", lowPower: false) == 900, "visible: every 15 minutes with only the icon")
 check(Schedule.autoInterval(visible: false, menuBar: "tokens", lowPower: false) == 1800, "hidden with a figure: every 30 minutes")

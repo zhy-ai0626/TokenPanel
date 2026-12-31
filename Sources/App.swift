@@ -120,9 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc func toggle() {
         if popover.isShown { popover.performClose(nil); return }
         guard let b = item.button else { return }
-        store.refreshIfOld()
+        store.now = Date()
         popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+        store.refreshIfOld()
     }
 
     /// Opening the app from Finder or Spotlight shows a normal window: a full menu bar can hide the icon.
@@ -136,9 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             w.center()
             window = w
         }
-        store.refreshIfOld()
+        store.now = Date()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        store.refreshIfOld()
     }
 
     func applicationWillTerminate(_: Notification) { Engine.stopAll(); Engine.cleanUp() }

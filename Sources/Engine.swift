@@ -107,8 +107,9 @@ struct Engine {
     }
 
     @discardableResult
-    private func run(_ args: [String], online: Bool = false, seconds: Double = 90, pace: Pace = Pace()) throws -> Data {
+    private func run(_ args: [String], online: Bool = false, seconds: Double = 90, pace: Pace = Pace(), settings: URL? = nil) throws -> Data {
         let p = Process()
+        if let settings { p.environment = ProcessInfo.processInfo.environment.merging(["TOKSCALE_CONFIG_DIR": settings.path]) { $1 } }
         if online {
             p.executableURL = binary
             p.arguments = args
@@ -147,7 +148,7 @@ struct Engine {
     }
 
     /// Reads all usage. Blocks for a few seconds; call it off the main thread.
-    func load(now: Date = Date(), limit: Double = 120, pace: Pace = Pace()) throws -> Snapshot {
+    func load(now: Date = Date(), limit: Double = 120, pace: Pace = Pace(), last: () -> Bool = { false }) throws -> Snapshot {
         // This clock stops while the Mac sleeps, like the waiting for each program.
         let deadline = ProcessInfo.processInfo.systemUptime + (pace.quiet ? 300 : limit)
         func left() -> Double { deadline - ProcessInfo.processInfo.systemUptime }
@@ -166,7 +167,28 @@ struct Engine {
             let hours = try run(["hourly", "--json", "--offline", "--no-spinner", "--since", since, "-c", client], seconds: left(), pace: pace)
             snap.hours += try readHours(hours, client: client, withoutPrice: withoutPrice)
         }
+        if last() { snap.last = try? lastDay(now: now, limit: left(), pace: pace) }   // The rest is good without it.
         return snap
+    }
+
+    /// The last 24 hours by model; nil where they cannot be had.
+    func lastDay(now: Date = Date(), limit: Double = 60, pace: Pace = Pace()) throws -> LastDay? {
+        guard let w = LastDay.window(now, in: zone) else { return nil }
+        // The user's settings with the other time zone, in a folder of our own. Everything else there (prices, caches, other tools' data) is linked.
+        let files = FileManager.default, own = home.appendingPathComponent(".config/tokscale")
+        let folder = files.temporaryDirectory.appendingPathComponent(Engine.scratchName())
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        var settings = (try? Data(contentsOf: own.appendingPathComponent("settings.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        settings["scanner"] = (settings["scanner"] as? [String: Any] ?? [:]).merging(["bucketTimezone": w.zone]) { $1 }
+        try JSONSerialization.data(withJSONObject: settings).write(to: folder.appendingPathComponent("settings.json"))
+        for name in (try? files.contentsOfDirectory(atPath: own.path)) ?? [] where !["settings.json", ".settings.lock"].contains(name) {
+            try files.createSymbolicLink(at: folder.appendingPathComponent(name), withDestinationURL: own.appendingPathComponent(name))
+        }
+
+        let graph = folder.appendingPathComponent("graph.json")
+        try run(["graph", "--offline", "--no-spinner", "--output", graph.path, "--since", w.date, "--until", w.date], seconds: limit, pace: pace, settings: folder)
+        return LastDay(end: w.end, entries: try readDays(Data(contentsOf: graph)).map { var e = $0; e.start = w.end.addingTimeInterval(-86400); return e })
     }
 
     /// The only step that goes online: downloads public price lists.

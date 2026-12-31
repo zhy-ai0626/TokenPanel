@@ -560,7 +560,9 @@ private struct Shares: View {
                 if !models.isEmpty { modelBars }
             }
             if report.models == nil {
-                Text(L("“24 小时”只能按工具统计；想看各个模型，请选“今天”或更长的时间。", "“24 hours” is counted by tool only. For the models, choose “Today” or a longer time.")).font(.system(size: 11)).foregroundStyle(Paint.soft)
+                Text(!store.dayPossible ? L("这个时区，或者刚切换夏令时的时候，“24 小时”分不到各个模型；想看模型，请选“今天”或更长的时间。", "In this time zone, or when the clocks have just changed, “24 hours” cannot be split by model. For the models, choose “Today” or a longer time.")
+                     : store.busy || store.countingDay ? L("正在统计各个模型的用量…", "Counting the usage of each model…")
+                     : L("这次没有统计到各个模型；想看模型，请选“今天”或更长的时间。", "The models could not be counted this time. To see them, choose “Today” or a longer time.")).font(.system(size: 11)).foregroundStyle(Paint.soft)
             }
         }
     }

@@ -5,7 +5,7 @@ import SwiftUI
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
         let app = NSApplication.shared; app.setActivationPolicy(.prohibited)
         guard let engine = Engine.bundled() else { fatalError("set TOKENPANEL_ENGINE") }
-        let snap = try engine.load(), asker = Asker(), agents = asker.found()
+        let snap = try engine.load(last: { true }), asker = Asker(), agents = asker.found()
         var answers: [Agent: Result<Quota, QuotaProblem>] = [:]
         for a in agents { answers[a] = asker.ask(a) }
         for (name, span, cost, look, only, pie) in [("today-dark", Span.today, false, NSAppearance.Name.darkAqua, Tool?.none, false), ("week-light", .week, false, .aqua, nil, false), ("pie-light", .month, false, .aqua, nil, true), ("pie-filter-dark", .month, false, .darkAqua, .claude, true), ("pie-day", .last24h, false, .aqua, nil, true),
