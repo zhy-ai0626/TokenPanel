@@ -5,6 +5,37 @@ struct EngineError: LocalizedError {
     var errorDescription: String? { text }
 }
 
+/// How hard a piece of work may push. Quiet work stays on the efficiency cores, which takes about three times as long
+/// and an eighth of the energy; it can be told to hurry once somebody waits for it.
+final class Pace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var slow: Bool
+    private var programs: Set<pid_t> = []
+    init(quiet: Bool = false) { slow = quiet }
+
+    var quiet: Bool { lock.lock(); defer { lock.unlock() }; return slow }
+
+    func started(_ p: Process) {
+        lock.lock(); defer { lock.unlock() }
+        guard slow else { return }
+        programs.insert(p.processIdentifier)
+        // Not Process.qualityOfService, which cannot be raised again later. What the program starts inherits this.
+        setpriority(PRIO_DARWIN_PROCESS, id_t(p.processIdentifier), PRIO_DARWIN_BG)
+    }
+    func ended(_ p: Process) { lock.lock(); programs.remove(p.processIdentifier); lock.unlock() }
+
+    func hurry() {
+        lock.lock(); defer { lock.unlock() }
+        slow = false
+        for group in programs {
+            var all = [pid_t](repeating: 0, count: 256)
+            let n = proc_listpgrppids(group, &all, Int32(all.count * MemoryLayout<pid_t>.size))
+            for p in all.prefix(max(0, Int(n))) + [group] where p > 0 { setpriority(PRIO_DARWIN_PROCESS, id_t(p), 0) }
+        }
+        programs = []
+    }
+}
+
 /// Runs the bundled tokscale. Reports run with every network call blocked by macOS, so nothing can be uploaded.
 struct Engine {
     var binary: URL
@@ -54,11 +85,11 @@ struct Engine {
     }
 
     /// Every program starts here, so that none can slip in while the app is quitting.
-    static func launch(_ p: Process) throws {
+    static func launch(_ p: Process, _ pace: Pace) throws {
         lock.lock(); defer { lock.unlock() }
         if quitting { throw EngineError(text: "App 正在退出。") }
         try p.run()
-        running.insert(p)
+        running.insert(p); pace.started(p)
     }
 
     /// Only for tests, which go on after trying `stopAll`.
@@ -79,7 +110,7 @@ struct Engine {
     }
 
     @discardableResult
-    private func run(_ args: [String], online: Bool = false, seconds: Double = 90) throws -> Data {
+    private func run(_ args: [String], online: Bool = false, seconds: Double = 90, pace: Pace = Pace()) throws -> Data {
         let p = Process()
         if online {
             p.executableURL = binary
@@ -100,8 +131,8 @@ struct Engine {
         p.currentDirectoryURL = folder
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
-        try Engine.launch(p)
-        defer { Engine.lock.lock(); Engine.running.remove(p); Engine.lock.unlock() }
+        try Engine.launch(p, pace)
+        defer { pace.ended(p); Engine.lock.lock(); Engine.running.remove(p); Engine.lock.unlock() }
         if done.wait(timeout: .now() + max(1, seconds)) == .timedOut {
             p.terminate()
             if done.wait(timeout: .now() + 2) == .timedOut { kill(p.processIdentifier, SIGKILL); done.wait() }
@@ -118,12 +149,13 @@ struct Engine {
     }
 
     /// Reads all usage. Blocks for a few seconds; call it off the main thread.
-    func load(now: Date = Date(), limit: Double = 120) throws -> Snapshot {
-        let deadline = Date().addingTimeInterval(limit)
-        func left() -> Double { deadline.timeIntervalSinceNow }
+    func load(now: Date = Date(), limit: Double = 120, pace: Pace = Pace()) throws -> Snapshot {
+        // This clock stops while the Mac sleeps, like the waiting for each program.
+        let deadline = ProcessInfo.processInfo.systemUptime + (pace.quiet ? 300 : limit)
+        func left() -> Double { deadline - ProcessInfo.processInfo.systemUptime }
         let graph = FileManager.default.temporaryDirectory.appendingPathComponent(Engine.scratchName() + ".json")
         defer { try? FileManager.default.removeItem(at: graph) }
-        try run(["graph", "--offline", "--no-spinner", "--output", graph.path], seconds: left())
+        try run(["graph", "--offline", "--no-spinner", "--output", graph.path], seconds: left(), pace: pace)
         let data = try Data(contentsOf: graph)
         var snap = Snapshot(days: try readDays(data), updated: now)
 
@@ -133,7 +165,7 @@ struct Engine {
         let withoutPrice = try modelsWithoutPrice(data)
         let recent = Set(try clientNames(data).filter { $0.date >= since }.map(\.client)).sorted()
         for client in recent {
-            let hours = try run(["hourly", "--json", "--offline", "--no-spinner", "--since", since, "-c", client], seconds: left())
+            let hours = try run(["hourly", "--json", "--offline", "--no-spinner", "--since", since, "-c", client], seconds: left(), pace: pace)
             snap.hours += try readHours(hours, client: client, withoutPrice: withoutPrice)
         }
         return snap

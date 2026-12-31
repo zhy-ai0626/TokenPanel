@@ -243,6 +243,117 @@ for n in names { try Data().write(to: tmp.appendingPathComponent(n)) }
 Engine.cleanUp()
 check(names.map { FileManager.default.fileExists(atPath: tmp.appendingPathComponent($0).path) } == [false, false, true], "clean-up leaves a running copy's files alone")
 other.terminate(); try FileManager.default.removeItem(at: tmp.appendingPathComponent(names[2]))
+
+// Schedule
+check(Schedule.autoInterval(visible: true, menuBar: "tokens", lowPower: false) == 900, "visible: every 15 minutes")
+check(Schedule.autoInterval(visible: true, menuBar: "none", lowPower: false) == 900, "visible: every 15 minutes with only the icon")
+check(Schedule.autoInterval(visible: false, menuBar: "tokens", lowPower: false) == 1800, "hidden with a figure: every 30 minutes")
+check(Schedule.autoInterval(visible: false, menuBar: "cost", lowPower: false) == 1800, "hidden with cost: every 30 minutes")
+check(Schedule.autoInterval(visible: false, menuBar: "none", lowPower: false) == nil, "hidden with only the icon: no automatic report")
+check(Schedule.autoInterval(visible: true, menuBar: "tokens", lowPower: true) == 1800 && Schedule.autoInterval(visible: false, menuBar: "tokens", lowPower: true) == 3600, "low power doubles the interval")
+check(Schedule.autoInterval(visible: false, menuBar: "none", lowPower: true) == nil, "low power does not start reports with only the icon")
+
+check(Schedule.openUsage(age: nil, failed: false) == .full, "no figures yet: full speed")
+check(Schedule.openUsage(age: 0, failed: false) == .skip && Schedule.openUsage(age: 120, failed: false) == .skip, "within two minutes: no report")
+check(Schedule.openUsage(age: 120.1, failed: false) == .quiet && Schedule.openUsage(age: 900, failed: false) == .quiet, "within fifteen minutes: quiet")
+check(Schedule.openUsage(age: 900.1, failed: false) == .full, "older: full speed")
+check(Schedule.openUsage(age: 10, failed: true) == .skip && Schedule.openUsage(age: 10.1, failed: true) == .quiet, "after an error: wait ten seconds, then quiet")
+check(Schedule.openUsage(age: 900.1, failed: true) == .full, "after an error: older figures at full speed")
+check(Schedule.openQuota(age: nil) == .full, "no quota answer yet: full speed")
+check(Schedule.openQuota(age: 300) == .skip && Schedule.openQuota(age: 300.1) == .quiet, "quota: five minutes")
+check(Schedule.openQuota(age: 900) == .quiet && Schedule.openQuota(age: 900.1) == .full, "quota: fifteen minutes")
+
+let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+let newYork = TimeZone(identifier: "America/New_York")!
+check(Schedule.nextMidnight(after: real("2026-12-30T04:00:00Z"), zone: shanghai) == real("2026-12-30T16:00:00Z"), "midnight in the usage time zone")
+check(Schedule.nextMidnight(after: real("2026-12-30T15:59:59Z"), zone: shanghai) == real("2026-12-30T16:00:00Z"), "just before midnight")
+check(Schedule.nextMidnight(after: real("2026-12-30T16:00:00Z"), zone: shanghai) == real("2026-12-31T16:00:00Z"), "exactly at midnight: the next day")
+check(Schedule.nextMidnight(after: real("2026-03-07T17:00:00Z"), zone: newYork) == real("2026-03-08T05:00:00Z"), "midnight across the spring change")
+check(Schedule.nextMidnight(after: real("2026-03-08T16:00:00Z"), zone: newYork) == real("2026-03-09T04:00:00Z"), "midnight after the spring change")
+check(Schedule.nextMidnight(after: real("2026-11-01T17:00:00Z"), zone: newYork) == real("2026-11-02T05:00:00Z"), "midnight after the autumn change")
+check(Schedule.nextMidnight(after: real("2026-09-05T16:00:00Z"), zone: TimeZone(identifier: "America/Santiago")!) == real("2026-09-06T04:00:00Z"), "midnight skipped by the clock change")
+
+let sNow = real("2026-12-30T12:00:00Z"), sLast = real("2026-12-30T11:45:00Z")
+check(Schedule.nextWake(visible: true, menuBar: "none", lowPower: false, lastAttempt: sLast, now: sNow, zone: shanghai) == sNow.addingTimeInterval(60), "visible: wake in 60 seconds")
+check(Schedule.nextWake(visible: false, menuBar: "none", lowPower: false, lastAttempt: sLast, now: sNow, zone: shanghai) == nil, "hidden with only the icon: no wake")
+check(Schedule.nextWake(visible: false, menuBar: "tokens", lowPower: false, lastAttempt: sLast, now: sNow, zone: shanghai) == sLast.addingTimeInterval(1800), "hidden: wake at the report time")
+let sStale = real("2026-12-30T11:00:00Z")
+check(Schedule.nextWake(visible: false, menuBar: "tokens", lowPower: false, lastAttempt: sStale, now: sNow, zone: shanghai) == sNow.addingTimeInterval(1), "a missed report: as soon as possible, not before one second")
+let sLate = real("2026-12-30T15:50:00Z"), sLateLast = real("2026-12-30T15:40:00Z")
+check(Schedule.nextWake(visible: false, menuBar: "tokens", lowPower: false, lastAttempt: sLateLast, now: sLate, zone: shanghai) == real("2026-12-30T16:00:00Z"), "hidden: midnight comes first")
+let sNoon = real("2026-12-30T12:00:00Z"), sHalf = real("2026-12-30T12:30:00Z")
+check(Schedule.nextWake(visible: false, menuBar: "tokens", lowPower: true, lastAttempt: sNoon, now: sHalf, zone: shanghai) == real("2026-12-30T13:00:00Z"), "low power doubles the wait")
+
+func late(_ next: String, _ now: String) -> Double { Schedule.tolerance(visible: false, next: real(next), now: real(now), zone: shanghai) }
+check(late("2026-12-30T12:30:00Z", "2026-12-30T12:00:00Z") == 180, "a report may come a little late")
+check(late("2026-12-30T16:00:00Z", "2026-12-30T15:30:00Z") == 10 && late("2026-12-30T15:59:00Z", "2026-12-30T15:29:00Z") == 70, "but not long after midnight")
+
+// Quiet child processes
+func priority(_ pid: Int32) -> Int32? {
+    var info = proc_taskinfo()
+    let n = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size))
+    return n == Int32(MemoryLayout<proc_taskinfo>.size) ? info.pti_priority : nil
+}
+func runningPriority(_ mark: URL, _ start: @escaping () -> Void) -> Int32? {
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async { start(); done.signal() }
+    let until = Date().addingTimeInterval(3)
+    var text = ""
+    while Date() < until {
+        text = (try? String(contentsOf: mark, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !text.isEmpty { break }
+        Thread.sleep(forTimeInterval: 0.02)
+    }
+    let p = text.isEmpty ? nil : Int32(text).flatMap(priority)
+    _ = done.wait(timeout: .now() + 5)
+    return p
+}
+func enginePriority(_ pace: Pace) throws -> Int32? {
+    let mark = box.appendingPathComponent(UUID().uuidString)
+    let e = try fake("""
+    if [ "$1" = graph ]; then
+      echo $$ > '\(mark.path)'; sleep 1
+      cat > "$5" <<< '{"contributions":[{"date":"\(today)","clients":[{"client":"claude","modelId":"m","tokens":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"reasoning":0},"cost":1,"messages":1}]}]}'
+    else echo '{"entries":[{"hour":"\(today) 00:00","input":5,"output":0,"cacheRead":0,"cacheWrite":0,"reasoning":0,"messageCount":1,"cost":1}]}'; fi
+    """)
+    return runningPriority(mark) { _ = try? e.load(pace: pace) }
+}
+func askPriority(_ pace: Pace) throws -> Int32? {
+    let mark = box.appendingPathComponent(UUID().uuidString)
+    let a = try tool("codex", """
+    echo $$ > '\(mark.path)'
+    sleep 1
+    echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":1,"windowDurationMins":300}}}}'
+    sleep 60
+    """)
+    return runningPriority(mark) { _ = a.ask(.codex, pace: pace) }
+}
+let engineQuiet = try enginePriority(Pace(quiet: true)), engineFull = try enginePriority(Pace(quiet: false))
+check(engineQuiet != nil && engineFull != nil && engineQuiet! < engineFull!, "a quiet report runs at background priority (\(String(describing: engineQuiet)) < \(String(describing: engineFull)))")
+let askQuiet = try askPriority(Pace(quiet: true)), askFull = try askPriority(Pace(quiet: false))
+check(askQuiet != nil && askFull != nil && askQuiet! < askFull!, "a quiet quota query runs at background priority (\(String(describing: askQuiet)) < \(String(describing: askFull)))")
+
+// A slow program and the one it started speed up when somebody waits.
+let hurryMark = box.appendingPathComponent("hurry"), slowOne = Pace(quiet: true)
+let twoPrograms = try tool("codex", """
+sh -c 'echo $$ > "\(hurryMark.path)"; sleep 2; :' &
+wait
+echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":1,"windowDurationMins":300}}}}'
+sleep 60
+""")
+var slowly: Int32?, fast: Int32?
+let waiting = DispatchSemaphore(value: 0)
+DispatchQueue.global().async { _ = twoPrograms.ask(.codex, pace: slowOne); waiting.signal() }
+for _ in 0..<100 where slowly == nil {
+    Thread.sleep(forTimeInterval: 0.02)
+    slowly = (try? String(contentsOf: hurryMark, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.flatMap(priority)
+}
+slowOne.hurry()
+fast = (try? String(contentsOf: hurryMark, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.flatMap(priority)
+waiting.wait()
+check(slowly != nil && fast != nil && slowly! < fast!, "hurry reaches what the program started (\(String(describing: slowly)) -> \(String(describing: fast)))")
+check(!slowOne.quiet, "and the programs that follow run at full speed")
+
 try FileManager.default.removeItem(at: box)
 
 print("\(passed) passed, \(failed) failed")

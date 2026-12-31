@@ -26,7 +26,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.resized = { [weak self] in DispatchQueue.main.async { self?.resize() } }
         store.onScreen = { [weak self] in
             guard let self else { return false }
-            return popover.isShown || (window?.isVisible == true && window?.occlusionState.contains(.visible) == true)
+            func seen(_ w: NSWindow?) -> Bool { w?.isVisible == true && w?.occlusionState.contains(.visible) == true }
+            return seen(window) || (popover.isShown && seen(popover.contentViewController?.view.window))
+        }
+        // Comes when a window opens, closes, is minimised or covered, and when the display sleeps.
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.store.visibilityChanged() }
         }
         store.changed = { [weak self] in self?.label() }
         store.start()

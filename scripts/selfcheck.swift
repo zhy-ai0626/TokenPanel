@@ -68,6 +68,18 @@ import SwiftUI
             b.performClick(nil); await wait(0.6); say(!d.popover.isShown, "clicking again closes it")
             w.performClose(nil); await wait(0.3); say(!w.isVisible, "the window closes and the app keeps running")
             _ = d.applicationShouldHandleReopen(app, hasVisibleWindows: false); await wait(0.3); say(w.isVisible, "opening the app again brings it back")
+            w.miniaturize(nil); await wait(1.5); say(!d.store.onScreen!(), "minimised counts as hidden")
+            w.deminiaturize(nil); await wait(1.5); say(d.store.onScreen!(), "and back")
+            app.hide(nil); await wait(1); say(!d.store.onScreen!(), "a hidden app counts as hidden")
+            app.unhide(nil); app.activate(ignoringOtherApps: true); await wait(1); say(d.store.onScreen!(), "and back")
+            w.performClose(nil); await wait(0.8); say(!d.store.onScreen!(), "closed counts as hidden")
+            let then = d.store.now; await wait(3); say(d.store.now == then, "nothing is redrawn while hidden")
+            for _ in 0..<2 { b.performClick(nil); await wait(1); say(d.store.onScreen!(), "the menu bar panel alone counts as seen"); b.performClick(nil); await wait(0.8); say(!d.store.onScreen!(), "until it closes") }
+            d.store.refresh(quiet: true); await wait(0.2); say(d.store.busy && d.store.quietly, "an automatic report is a slow one")
+            let t = Date(); d.store.refresh(); while d.store.busy { await wait(0.05) }; say(!d.store.quietly && d.store.error == nil, String(format: "refresh speeds it up: %.1f s", Date().timeIntervalSince(t)))
+            d.store.hidden = Set(Agent.allCases).subtracting([.codex]); while !d.store.asking.isEmpty { await wait(0.1) }
+            d.store.quotas[.codex]?.seen = .distantPast; d.store.snap?.updated = .distantPast
+            d.store.refresh(quiet: true); d.store.refreshIfOld(); say(d.store.busy && !d.store.quietly, "opening the panel hurries a slow report when the figures are old")
             exit(0)
         }
         withExtendedLifetime(d) { app.run() }

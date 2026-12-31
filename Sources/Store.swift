@@ -21,7 +21,7 @@ final class Store: ObservableObject {
     /// What stands beside the menu bar icon: "tokens", "cost" or "none".
     @Published var dock: Bool { didSet { UserDefaults.standard.set(dock, forKey: "dock"); docked?() } }
     var docked: (() -> Void)?
-    @Published var menuBar: String { didSet { UserDefaults.standard.set(menuBar, forKey: "menuBar"); changed?() } }
+    @Published var menuBar: String { didSet { UserDefaults.standard.set(menuBar, forKey: "menuBar"); changed?(); reschedule() } }
 
     var changed: (() -> Void)?
     /// Limits are asked for only while someone can see them.
@@ -36,6 +36,11 @@ final class Store: ObservableObject {
     private(set) var zone = TimeZone.current
     private let engine: Engine?
     private var timer: Timer?
+    private var wasVisible = false
+    /// The report and the questions under way.
+    private var pace = Pace(), paces: [Agent: Pace] = [:]
+    /// The running report is a slow one, which the refresh button can speed up.
+    @Published private(set) var quietly = false
 
     init(engine: Engine?) {
         self.engine = engine
@@ -49,38 +54,82 @@ final class Store: ObservableObject {
     }
 
     func start() {
+        // Timers stand still while the Mac sleeps, so after waking the next one would come too late.
+        for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+                               (NotificationCenter.default, .NSSystemClockDidChange), (NotificationCenter.default, .NSProcessInfoPowerStateDidChange)] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.now = Date()
-                self.changed?()   // After midnight the menu bar must not keep yesterday's figure.
-                let newDay = self.snap.map { !wallClock.isDate(self.wall($0.updated), inSameDayAs: self.wall(self.now)) } ?? false
-                if self.onScreen?() == true { self.askQuotas(after: 15 * 60) }
-                if self.age > 15 * 60 || (newDay && self.age > 60) { self.refresh() }
-            }
+    }
+
+    private var tried: Date?
+    /// A time in the future means that the clock was set back; such an answer counts as old.
+    private func age(_ d: Date?) -> TimeInterval? { d.map { let a = Date().timeIntervalSince($0); return a < 0 ? .infinity : a } }
+    private var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
+
+    /// Called when the panel opens.
+    func refreshIfOld() {
+        now = Date()
+        // Slow work under way hurries if what shows meanwhile is old.
+        func old(_ d: Date?) -> Bool { (age(d) ?? .infinity) > Schedule.quietAge }
+        for a in asking where old(quotas[a]?.seen) { paces[a]?.hurry() }
+        if quietly && old(snap?.updated) { refresh() }
+        askQuotas(Schedule.openQuota)
+        switch Schedule.openUsage(age: age(tried), failed: error != nil) {
+        case .skip: break
+        case .quiet: refresh(quiet: true)
+        case .full: refresh()
         }
     }
 
-    private var tried = Date.distantPast
-    private var age: TimeInterval { Date().timeIntervalSince(tried) }
+    /// Called when the panel or window appears, disappears, or gets covered.
+    func visibilityChanged() {
+        let shown = onScreen?() == true
+        guard shown != wasVisible else { return }
+        wasVisible = shown
+        if shown { tick() } else { reschedule() }
+    }
 
-    /// Called when the panel opens.
-    func refreshIfOld() { askQuotas(); now = Date(); if age > (error == nil ? 120 : 10) { refresh() } }
+    /// One timer, set anew each time: while nothing shows there is no reason to wake every minute.
+    private func reschedule() {
+        timer?.invalidate(); timer = nil
+        let now = Date(), shown = onScreen?() == true
+        guard let next = Schedule.nextWake(visible: shown, menuBar: menuBar, lowPower: lowPower, lastAttempt: busy ? now : tried ?? now, now: now, zone: zone) else { return }
+        let t = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        t.tolerance = Schedule.tolerance(visible: shown, next: next, now: now, zone: zone)
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func tick() {
+        let shown = onScreen?() == true
+        if shown { now = Date() }   // A change redraws the panel, even a hidden one.
+        changed?()   // After midnight the menu bar must not keep yesterday's figure.
+        if let every = Schedule.autoInterval(visible: shown, menuBar: menuBar, lowPower: lowPower) {
+            if shown { askQuotas { ($0 ?? .infinity) >= every ? .quiet : .skip } }
+            let newDay = snap.map { !wallClock.isDate(wall($0.updated), inSameDayAs: wall(Date())) } ?? false
+            let old = age(tried) ?? .infinity
+            if old >= every || (newDay && old > 60) { refresh(quiet: true) }
+        }
+        reschedule()
+    }
 
     private func wall(_ d: Date) -> Date { wallTime(d, in: zone) }
 
-    func refresh(prices: Bool = false) {
-        guard !busy else { return }
+    func refresh(prices: Bool = false, quiet: Bool = false) {
+        if busy { if !quiet { pace.hurry(); quietly = false }; return }
+        tried = Date()
+        defer { reschedule() }
         guard let engine else { error = "App 里缺少统计程序，请重新打包。"; return }
-        busy = true; note = nil; tried = Date()
+        busy = true; quietly = quiet; note = nil
+        let pace = Pace(quiet: quiet); self.pace = pace
         Task {
             let result = await Task.detached(priority: .utility) { () -> Result<(Snapshot, TimeZone, String?), Error> in
                 Result {
                     // One price list can fail while the others arrive, so the figures are worked out again either way.
                     var problem: String?
                     if prices { do { try engine.refreshPrices() } catch { problem = error.localizedDescription } }
-                    return (try engine.load(), engine.zone, problem)
+                    return (try engine.load(pace: pace), engine.zone, problem)
                 }
             }.value
             switch result {
@@ -91,7 +140,7 @@ final class Store: ObservableObject {
             case .failure(let e):
                 error = e.localizedDescription   // The last good figures stay on screen.
             }
-            now = Date(); busy = false; changed?()
+            now = Date(); busy = false; quietly = false; changed?(); reschedule()
         }
     }
 
@@ -99,15 +148,23 @@ final class Store: ObservableObject {
 
     /// Asks every shown tool whose answer is older than `after` seconds; each answer appears as it arrives.
     func askQuotas(after: Double = 300) {
+        for a in asking { paces[a]?.hurry() }
+        askQuotas { ($0 ?? .infinity) >= after ? .full : .skip }
+    }
+
+    private func askQuotas(_ speed: (TimeInterval?) -> Schedule.Speed) {
         guard engine != nil else { return }
         agents = asker.found()
-        for a in shownAgents where !asking.contains(a) && !(a == .workbuddy && (signingIn || (!workbuddy.signedIn && problems[a] != nil))) && Date().timeIntervalSince(asked[a] ?? .distantPast) >= after {
+        for a in shownAgents where !asking.contains(a) && !(a == .workbuddy && (signingIn || (!workbuddy.signedIn && problems[a] != nil))) {
+            let s = speed(age(asked[a])), quiet = s == .quiet
+            if s == .skip { continue }
+            let pace = Pace(quiet: quiet); paces[a] = pace
             asked[a] = Date(); asking.insert(a)
             Task {
                 let r: Result<Quota, QuotaProblem>?
                 if a == .workbuddy { r = await workbuddy.read() } else {
-                    let asker = asker
-                    r = await withCheckedContinuation { c in DispatchQueue.global(qos: .utility).async { c.resume(returning: asker.ask(a)) } }
+                    let asker = asker   // At normal priority: the thread only waits, and a slow one would hold back a hurried question.
+                    r = await withCheckedContinuation { c in DispatchQueue.global(qos: .utility).async { c.resume(returning: asker.ask(a, pace: pace)) } }
                 }
                 asking.remove(a); now = Date()
                 if let r { take(r, from: a) }   // nil: a sign-in brings its own answer.
@@ -144,7 +201,7 @@ final class Store: ObservableObject {
 
     var menuBarText: String {
         guard menuBar != "none", let snap else { return "" }
-        let today = makeReport(snap, span: .today, only: nil, now: wall(now)).total
+        let today = makeReport(snap, span: .today, only: nil, now: wall(Date())).total
         return menuBar == "cost" ? costText(of: today) : tokenText(today.total)
     }
 }

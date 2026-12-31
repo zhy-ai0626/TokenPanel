@@ -19,7 +19,7 @@ if ! engine_ok; then
   engine_ok || { echo "The engine files do not match their checksums." >&2; exit 1; }
 fi
 
-swiftc -swift-version 5 Sources/{Core,Quota,Engine}.swift Tests/main.swift -o "$work/tests"
+swiftc -swift-version 5 Sources/{Core,Quota,Engine,Schedule}.swift Tests/main.swift -o "$work/tests"
 "$work/tests"
 swiftc -swift-version 5 -parse-as-library Sources/{Core,Quota,Engine,WorkBuddy}.swift Tests/signin.swift -o "$work/signin"
 "$work/signin"

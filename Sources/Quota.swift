@@ -260,7 +260,7 @@ struct Asker {
     }
 
     /// Blocks until the tool has answered; call it off the main thread. WorkBuddy is asked by WorkBuddy.swift.
-    func ask(_ a: Agent) -> Result<Quota, QuotaProblem> {
+    func ask(_ a: Agent, pace: Pace = Pace()) -> Result<Quota, QuotaProblem> {
         func lines(_ all: [String]) -> Data { Data((all.joined(separator: "\n") + "\n").utf8) }
         let now = Date()
         switch a {
@@ -268,19 +268,19 @@ struct Asker {
             // No prompt is sent, so this uses no tokens. Safe mode and no tools: no hooks, plugins or project files.
             return talk(a, ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--safe-mode", "--no-session-persistence", "--tools", ""],
                         say: lines([#"{"type":"control_request","request_id":"start","request":{"subtype":"initialize"}}"#,
-                                    #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}"#])) { readClaude($0, now: now) }
+                                    #"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}"#]), pace: pace) { readClaude($0, now: now) }
         case .antigravity:
-            return talk(a, ["usage", "--json"], say: nil) { readAntigravity($0, now: now) }
+            return talk(a, ["usage", "--json"], say: nil, pace: pace) { readAntigravity($0, now: now) }
         case .codex:
             let live = talk(a, ["app-server"], say: lines([
                 #"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tokenpanel","title":"TokenPanel","version":"1"}}}"#,
-                #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read"}"#])) { readCodex($0, now: now) }
+                #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read"}"#]), pace: pace) { readCodex($0, now: now) }
             // Codex also writes its limits to its session files, which helps without a network.
             if case .failure(.failed) = live, let old = latestCodexRecord(in: home.appendingPathComponent(".codex/sessions")) { return .success(old) }
             return live
         case .copilot:
             let m = #"{"jsonrpc":"2.0","id":1,"method":"account.getQuota","params":{}}"#
-            return talk(a, ["--headless", "--no-auto-update", "--log-level", "error", "--stdio"], say: Data("Content-Length: \(m.utf8.count)\r\n\r\n\(m)".utf8)) { readCopilot($0, now: now) }
+            return talk(a, ["--headless", "--no-auto-update", "--log-level", "error", "--stdio"], say: Data("Content-Length: \(m.utf8.count)\r\n\r\n\(m)".utf8), pace: pace) { readCopilot($0, now: now) }
         case .zcode:
             return latestZCode(in: home.appendingPathComponent(".zcode/v2/logs")).map { .success($0) } ?? .failure(.noRecord)
         case .workbuddy:
@@ -289,7 +289,7 @@ struct Asker {
     }
 
     /// Starts the program, says one thing, and stops it once `read` has an answer.
-    private func talk(_ a: Agent, _ args: [String], say: Data?, read: @escaping (Data) -> Result<Quota, QuotaProblem>?) -> Result<Quota, QuotaProblem> {
+    private func talk(_ a: Agent, _ args: [String], say: Data?, pace: Pace, read: @escaping (Data) -> Result<Quota, QuotaProblem>?) -> Result<Quota, QuotaProblem> {
         guard let binary = program(a) else { return .failure(.failed) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(Engine.scratchName())
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return .failure(.failed) }
@@ -307,8 +307,8 @@ struct Asker {
         defer { try? err?.close() }
         p.standardError = err ?? FileHandle.nullDevice
         if say == nil { p.standardInput = FileHandle.nullDevice } else { p.standardInput = input }
-        guard (try? Engine.launch(p)) != nil else { return .failure(.failed) }
-        defer { Engine.stop(p) }
+        guard (try? Engine.launch(p, pace)) != nil else { return .failure(.failed) }
+        defer { pace.ended(p); Engine.stop(p) }
 
         final class Box: @unchecked Sendable { var answer: Result<Quota, QuotaProblem>?; var all = Data() }
         let box = Box(), done = DispatchSemaphore(value: 0), reader = out.fileHandleForReading
@@ -329,7 +329,7 @@ struct Asker {
             _ = fcntl(h.fileDescriptor, F_SETNOSIGPIPE, 1)   // A program that quits early must not take this app with it.
             try? h.write(contentsOf: say)
         }
-        guard done.wait(timeout: .now() + seconds) == .success else { return .failure(.failed) }
+        guard done.wait(timeout: .now() + (pace.quiet ? 120 : seconds)) == .success else { return .failure(.failed) }
         try? input.fileHandleForWriting.close()
         if let r = box.answer, r != .failure(.failed) { return r }
         // Some tools say in plain words that nobody is signed in.

@@ -103,7 +103,7 @@ struct PanelView: View {
             Spacer()
             if store.busy { ProgressView().controlSize(.small) }
             Button { store.refresh(); store.askQuotas(after: 20) } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(.plain).disabled(store.busy).help("重新统计").accessibilityLabel("重新统计")
+                .buttonStyle(.plain).disabled(store.busy && !store.quietly).help("重新统计").accessibilityLabel("重新统计")
             Menu {
                 Picker("菜单栏显示", selection: $store.menuBar) {
                     Text("今天的 Token").tag("tokens"); Text("今天的估算费用").tag("cost"); Text("只显示图标").tag("none")
