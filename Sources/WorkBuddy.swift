@@ -41,7 +41,7 @@ final class WorkBuddy: NSObject, URLSessionTaskDelegate {
         let first = await call("POST", "/v2/plugin/auth/state?platform=workbuddy")
         guard turn == mine else { return nil }
         guard let d = first.data, let state = d["state"] as? String, let link = (d["authUrl"] as? String).flatMap(URL.init), Self.ours(link),
-              let code = state.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return .failure(.said("网站没有给出登录链接" + first.why)) }
+              let code = state.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return .failure(.said(Words("网站没有给出登录链接", "The site gave no sign-in link") + first.why)) }
         open(link)
         while Date() < until {
             try? await Task.sleep(nanoseconds: UInt64(pause * 1e9))
@@ -55,9 +55,9 @@ final class WorkBuddy: NSObject, URLSessionTaskDelegate {
                 return await read()
             }
             // 11217: not signed in yet. Without an answer, or with trouble at the site, the next try may work.
-            if a.status != 0 && a.status != 429 && a.status < 500 && a.code != 11217 { return .failure(.said("登录没有完成" + a.why)) }
+            if a.status != 0 && a.status != 429 && a.status < 500 && a.code != 11217 { return .failure(.said(Words("登录没有完成", "The sign-in did not finish") + a.why)) }
         }
-        return .failure(.said("等了 5 分钟，没有完成登录"))
+        return .failure(.said(Words("等了 5 分钟，没有完成登录", "No sign-in within 5 minutes")))
     }
 
     /// Stops waiting for the browser. An earlier sign-in stays.
@@ -95,7 +95,7 @@ final class WorkBuddy: NSObject, URLSessionTaskDelegate {
         }
         if a.status == 0 { return .failure(.failed) }
         let r = readWorkBuddy(status: a.status, body: a.body, now: Date())
-        return r == .failure(.failed) ? .failure(.said("没有读到积分" + a.why)) : r
+        return r == .failure(.failed) ? .failure(.said(Words("没有读到积分", "The credits could not be read") + a.why)) : r
     }
 
     /// nil: there is a new pass. Only a plain refusal by the site throws the old one away.
@@ -106,7 +106,7 @@ final class WorkBuddy: NSObject, URLSessionTaskDelegate {
         guard turn == mine else { return .failed }
         if let new = Self.pass(from: a.data, old: p) { pass = new; keep(); return nil }
         if a.refused || (a.status != 429 && a.status < 500 && a.code ?? 0 != 0) { pass = nil; keep(); return .signedOut }
-        return a.status == 0 ? .failed : .said("没有读到积分" + a.why)
+        return a.status == 0 ? .failed : .said(Words("没有读到积分", "The credits could not be read") + a.why)
     }
 
     private func keep() { _ = drawer.save(pass.flatMap { try? JSONEncoder().encode($0) }) }
@@ -127,7 +127,10 @@ final class WorkBuddy: NSObject, URLSessionTaskDelegate {
         var data: [String: Any]? { json?["data"] as? [String: Any] }
         var code: Int? { json?["code"] as? Int }
         var refused: Bool { status == 401 || code == 401 }
-        var why: String { status == 0 ? "，请检查网络" : "（\(status)\(code.map { "，代码 \($0)" } ?? "")）" }
+        var why: Words {
+            status == 0 ? Words("，请检查网络", "; check the network")
+                : Words("（\(status)\(code.map { "，代码 \($0)" } ?? "")）", " (\(status)\(code.map { ", code \($0)" } ?? ""))")
+        }
     }
 
     nonisolated static func ours(_ u: URL) -> Bool { u.scheme == "https" && u.host == site.host && u.user == nil && (u.port ?? 443) == 443 }

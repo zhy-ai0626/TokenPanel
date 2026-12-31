@@ -39,12 +39,12 @@ enum Tool: String, CaseIterable, Identifiable {
         case .claude: "Claude Code"
         case .antigravity: "Antigravity"
         case .opencode: "OpenCode"
-        case .codebuddy: "WorkBuddy 命令行"
+        case .codebuddy: L("WorkBuddy 命令行", "WorkBuddy CLI")
         case .copilot: "Copilot"
         case .zcode: "ZCode"
-        case .workbuddy: "WorkBuddy 桌面版"
+        case .workbuddy: L("WorkBuddy 桌面版", "WorkBuddy app")
         case .dsh: "DeepSeek Harness"
-        case .other: "其他"
+        case .other: L("其他", "Other")
         }
     }
 }
@@ -75,8 +75,19 @@ struct Snapshot {
 }
 
 enum Span: String, CaseIterable, Identifiable {
+    // The raw values are what earlier versions stored as the user's choice.
     case today = "今天", last24h = "24 小时", week = "7 天", month = "30 天", quarter = "90 天", all = "全部"
     var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .today: L("今天", "Today")
+        case .last24h: L("24 小时", "24 hours")
+        case .week: L("7 天", "7 days")
+        case .month: L("30 天", "30 days")
+        case .quarter: L("90 天", "90 days")
+        case .all: L("全部", "All")
+        }
+    }
     var days: Int? {
         switch self { case .week: 7; case .month: 30; case .quarter: 90; default: nil }
     }
@@ -98,7 +109,14 @@ struct Report {
     /// nil when the span has no per-model figures (the engine's hourly report has none).
     /// `tool` is the one that used the model most over the whole history, so a model keeps its colour.
     var models: [(name: String, usage: Usage, tool: Tool)]?
-    var unit = ""
+    var unit = Calendar.Component.hour
+    var trend: String {
+        switch unit {
+        case .hour: L("每小时趋势", "Usage per hour")
+        case .day: L("每天趋势", "Usage per day")
+        default: L("每周趋势", "Usage per week")
+        }
+    }
 }
 
 /// `now` is a wall-clock time, from `wallTime`.
@@ -142,21 +160,22 @@ func makeReport(_ snap: Snapshot, span: Span, only: Tool?, now: Date) -> Report 
 
     // Trend columns. Empty hours and days stay in, so gaps are visible.
     let step: Calendar.Component
-    if span.hourly { step = .hour; report.unit = "每小时" }
-    else if calendar.dateComponents([.day], from: from, to: tomorrow).day! <= 92 { step = .day; report.unit = "每天" }
-    else { step = .weekOfYear; report.unit = "每周" }
+    if span.hourly { step = .hour }
+    else if calendar.dateComponents([.day], from: from, to: tomorrow).day! <= 92 { step = .day }
+    else { step = .weekOfYear }
+    report.unit = step
 
     let f = DateFormatter()
-    f.locale = Locale(identifier: "zh_CN"); f.calendar = calendar; f.timeZone = calendar.timeZone
+    f.locale = Speech.locale; f.calendar = calendar; f.timeZone = calendar.timeZone
     func text(_ d: Date, _ format: String) -> String { f.dateFormat = format; return f.string(from: d) }
 
     var at = step == .weekOfYear ? calendar.dateInterval(of: .weekOfYear, for: from)!.start : from
     while at < end {
         let title: String
         switch step {
-        case .hour: title = text(at, "M月d日 HH:00")
-        case .day: title = text(at, "M月d日 EEE")
-        default: title = text(at, "M月d日") + " 起的一周"
+        case .hour: title = text(at, L("M月d日 HH:00", "MMM d, HH:00"))
+        case .day: title = text(at, L("M月d日 EEE", "EEE, MMM d"))
+        default: title = L(text(at, "M月d日") + " 起的一周", "Week of " + text(at, "MMM d"))
         }
         report.buckets.append(Bucket(start: at, label: text(at, step == .hour ? "HH:00" : "M/d"), title: title))
         at = step == .hour ? at.addingTimeInterval(3600) : calendar.date(byAdding: step, value: 1, to: at)!
@@ -193,9 +212,9 @@ private struct HourFile: Decodable {
     var entries: [Row]
 }
 
-struct BadData: LocalizedError {
+struct BadData: Spoken {
     var what: String
-    var errorDescription: String? { "统计结果里有看不懂的内容：\(what)" }
+    var words: Words { Words("统计结果里有看不懂的内容：\(what)", "The report holds something unreadable: \(what)") }
 }
 
 private func parser(_ format: String) -> DateFormatter {
@@ -256,7 +275,7 @@ func readCodexRecord(line: Data) -> Quota? {
           r.limit_id == nil || r.limit_id == "codex" else { return nil }
     let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let windows = [r.primary, r.secondary].compactMap { $0 }.map {
-        Limit(label: windowName(minutes: $0.window_minutes), used: min(1, max(0, $0.used_percent / 100)), resets: Date(timeIntervalSince1970: $0.resets_at))
+        Limit(kind: .window, used: min(1, max(0, $0.used_percent / 100)), resets: Date(timeIntervalSince1970: $0.resets_at), length: Double($0.window_minutes) * 60)
     }
     guard let seen = iso.date(from: l.timestamp), !windows.isEmpty else { return nil }
     return Quota(limits: windows, plan: r.plan_type?.capitalized, seen: seen)
@@ -308,23 +327,45 @@ func costText(_ c: Double) -> String {
 
 /// The cost of `u`; "+" means that some of its tokens have no known price and are missing from the sum.
 func costText(of u: Usage) -> String {
-    if u.unpriced > 0 && u.unpriced >= u.total { return "无价格" }
+    if u.unpriced > 0 && u.unpriced >= u.total { return L("无价格", "No price") }
     return costText(u.cost) + (u.unpriced > 0 || u.partlyPriced ? "+" : "")
 }
 
 func agoText(_ d: Date, now: Date) -> String {
     let s = max(0, now.timeIntervalSince(d))
-    if s < 60 { return "刚刚" }
-    if s < 3600 { return "\(Int(s / 60)) 分钟前" }
-    if s < 86400 { return "\(Int(s / 3600)) 小时前" }
-    return "\(Int(s / 86400)) 天前"
+    if s < 60 { return L("刚刚", "just now") }
+    if s < 3600 { return L("\(Int(s / 60)) 分钟前", "\(Int(s / 60)) min ago") }
+    if s < 86400 { return L("\(Int(s / 3600)) 小时前", "\(Int(s / 3600)) h ago") }
+    let days = Int(s / 86400)
+    return L("\(days) 天前", days == 1 ? "1 day ago" : "\(days) days ago")
 }
 
 func untilText(_ d: Date, now: Date) -> String {
-    if d <= now { return "已重置" }
+    if d <= now { return L("已重置", "Already reset") }
     let m = Int(d.timeIntervalSince(now) / 60)
-    if m < 1 { return "不到 1 分钟后重置" }
-    if m < 60 { return "\(m) 分钟后重置" }
-    if m < 1440 { return "\(m / 60) 小时 \(m % 60) 分后重置" }
-    return "\(m / 1440) 天 \(m % 1440 / 60) 小时后重置"
+    if m < 1 { return L("不到 1 分钟后重置", "Resets in under 1 min") }
+    if m < 60 { return L("\(m) 分钟后重置", "Resets in \(m) min") }
+    if m < 1440 { return L("\(m / 60) 小时 \(m % 60) 分后重置", "Resets in \(m / 60) h \(m % 60) min") }
+    let days = m / 1440
+    return L("\(days) 天 \(m % 1440 / 60) 小时后重置", "Resets in \(days) \(days == 1 ? "day" : "days") \(m % 1440 / 60) h")
+}
+
+/// When a limit starts afresh, by the clock on the wall: "20:00", "明天 06:00" (English: "Fri 06:00", which is shorter), a weekday or a date.
+func resetText(_ d: Date, now: Date, zone: TimeZone = .current) -> String {
+    if d <= now { return L("已重置", "Already reset") }
+    // Some tools say 19:59:59 for 20:00.
+    let at = Date(timeIntervalSince1970: (d.timeIntervalSince1970 / 60).rounded() * 60)
+    var c = Calendar(identifier: .gregorian); c.timeZone = zone
+    let f = DateFormatter(); f.locale = Speech.locale; f.calendar = c; f.timeZone = zone
+    func text(_ format: String) -> String { f.dateFormat = format; return f.string(from: at) }
+    // Up to the middle of that day: where the clocks change at midnight, a day starts at 01:00.
+    let days = c.dateComponents([.day], from: c.startOfDay(for: now), to: c.startOfDay(for: at).addingTimeInterval(12 * 3600)).day ?? 0
+    let time = text("HH:mm")
+    let when = switch days {
+    case ...0: time
+    case 1 where !Speech.english: "明天 " + time
+    case 1...6: text("EEE") + " " + time
+    default: text(L("M月d日", "MMM d")) + " " + time
+    }
+    return L(when + " 重置", "Resets " + when)
 }

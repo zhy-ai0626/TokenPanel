@@ -1,9 +1,6 @@
 import Foundation
 
-struct EngineError: LocalizedError {
-    var text: String
-    var errorDescription: String? { text }
-}
+struct EngineError: Spoken { var words: Words }
 
 /// How hard a piece of work may push. Quiet work stays on the efficiency cores, which takes about three times as long
 /// and an eighth of the energy; it can be told to hurry once somebody waits for it.
@@ -87,7 +84,7 @@ struct Engine {
     /// Every program starts here, so that none can slip in while the app is quitting.
     static func launch(_ p: Process, _ pace: Pace) throws {
         lock.lock(); defer { lock.unlock() }
-        if quitting { throw EngineError(text: "App 正在退出。") }
+        if quitting { throw EngineError(words: Words("App 正在退出。", "The app is quitting.")) }
         try p.run()
         running.insert(p); pace.started(p)
     }
@@ -136,14 +133,15 @@ struct Engine {
         if done.wait(timeout: .now() + max(1, seconds)) == .timedOut {
             p.terminate()
             if done.wait(timeout: .now() + 2) == .timedOut { kill(p.processIdentifier, SIGKILL); done.wait() }
-            throw EngineError(text: "统计超过 \(Int(max(1, seconds))) 秒没有完成，已停止。")
+            throw EngineError(words: Words("统计超过 \(Int(max(1, seconds))) 秒没有完成，已停止。", "The report was stopped: it took more than \(Int(max(1, seconds))) seconds."))
         }
         guard p.terminationStatus == 0 else {
             let h = try? FileHandle(forReadingFrom: errFile)
             let size = (try? h?.seekToEnd()) ?? 0
             try? h?.seek(toOffset: size > 600 ? size - 600 : 0)
             let text = String(decoding: (try? h?.readToEnd()) ?? Data(), as: UTF8.self)
-            throw EngineError(text: "统计程序出错（\(p.terminationStatus)）：" + text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw EngineError(words: Words("统计程序出错（\(p.terminationStatus)）：" + said, "The counting program failed (\(p.terminationStatus)): " + said))
         }
         return try Data(contentsOf: outFile)
     }

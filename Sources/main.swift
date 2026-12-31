@@ -3,7 +3,7 @@ import AppKit
 /// `TokenPanel --dump` prints the figures the panel would show, to compare them with other counts.
 func dump() -> Never {
     do {
-        guard let engine = Engine.bundled() else { throw EngineError(text: "no engine") }
+        guard let engine = Engine.bundled() else { throw EngineError(words: Words("no engine", "no engine")) }
         let snap = try engine.load(), now = wallTime(Date(), in: engine.zone)
         var out: [String: Any] = [:]
         for s in Span.allCases {

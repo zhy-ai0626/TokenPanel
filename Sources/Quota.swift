@@ -16,16 +16,8 @@ enum Agent: String, CaseIterable {
         case .workbuddy: "WorkBuddy"
         }
     }
-    /// Command line program that answers for this tool.
-    var command: String? {
-        switch self {
-        case .claude: "claude"
-        case .codex: "codex"
-        case .antigravity: "agy"
-        case .copilot: "copilot"
-        case .zcode, .workbuddy: nil
-        }
-    }
+    /// Its command line program answers for it. The others leave a record or have a website.
+    var asksProgram: Bool { self != .zcode && self != .workbuddy }
     var signIn: String? {
         switch self {
         case .claude: "claude auth login"
@@ -38,7 +30,11 @@ enum Agent: String, CaseIterable {
 }
 
 struct Limit: Equatable {
-    var label: String
+    enum Kind: Equatable {
+        case window, credits, monthlyCredits, monthlyRequests
+        case model(String)
+    }
+    var kind: Kind
     /// Models that share this limit, where a tool has several sets.
     var group: String?
     /// Share used, 0 to 1.
@@ -46,6 +42,37 @@ struct Limit: Equatable {
     /// Amount left, for tools that count credits or tokens.
     var left: Double?
     var resets: Date?
+    /// Seconds from one reset to the next, where it is known.
+    var length: Double?
+
+    var label: String {
+        switch kind {
+        case .window: windowName(minutes: Int(((length ?? 0) / 60).rounded()))
+        case .credits: L("积分", "Credits")
+        case .monthlyCredits: L("本月积分", "Credits this month")
+        case .monthlyRequests: L("本月请求", "Requests this month")
+        case .model(let name): name
+        }
+    }
+    /// Share of the period that is over, 0 to 1. nil when the period is unknown, has ended or has not begun.
+    func passed(_ now: Date) -> Double? {
+        guard let resets, let length, length > 0, resets > now else { return nil }
+        let left = resets.timeIntervalSince(now) / length
+        return left > 1.02 ? nil : max(0, 1 - left)   // A little over: two clocks never agree exactly.
+    }
+    /// Where in its period this limit is: "23 分钟 / 5 小时", or "第 7 天（共 7 天）" for long ones.
+    func place(_ now: Date) -> String? {
+        guard let part = passed(now), let length else { return nil }
+        let days = Int((length / 86400).rounded())
+        if days > 1 {
+            let day = min(days, Int(part * length / 86400) + 1)
+            return L("第 \(day) 天（共 \(days) 天）", "Day \(day) of \(days)")
+        }
+        let m = Int(part * length / 60)
+        let gone = m < 60 ? L("\(m) 分钟", "\(m) min") : m % 60 == 0 ? L("\(m / 60) 小时", "\(m / 60) h") : L("\(m / 60) 小时 \(m % 60) 分", "\(m / 60) h \(m % 60) min")
+        let whole = Int((length / 60).rounded())   // ZCode's day ends at 23:59:59.
+        return gone + " / " + (Speech.english && whole % 60 == 0 && whole < 1440 ? "\(whole / 60) h" : windowName(minutes: whole))
+    }
 }
 
 struct Quota: Equatable {
@@ -56,15 +83,15 @@ struct Quota: Equatable {
 
 enum QuotaProblem: Error, Equatable {
     case signedOut, noRecord, failed, noLimits
-    case said(String)
+    case said(Words)
 
     func text(_ a: Agent) -> String {
         switch self {
-        case .signedOut: a == .workbuddy ? "登录后显示剩余积分" : "命令行版没有登录"
-        case .noRecord: "在 ZCode 里打开一次用量，才有数字"
-        case .failed: "这次没有读到"
-        case .noLimits: "当前登录方式没有额度限制"
-        case .said(let s): s
+        case .signedOut: a == .workbuddy ? L("登录后显示剩余积分", "Sign in to see the credits left") : L("命令行版没有登录", "Command line not signed in")
+        case .noRecord: L("在 ZCode 里打开一次用量，才有数字", "Open the usage page in ZCode once to get figures")
+        case .failed: L("这次没有读到", "Could not be read this time")
+        case .noLimits: L("当前登录方式没有额度限制", "This kind of sign-in has no limits")
+        case .said(let s): s.text
         }
     }
 }
@@ -94,7 +121,8 @@ func percentText(_ used: Double) -> String {
 }
 
 func windowName(minutes m: Int) -> String {
-    m % 1440 == 0 ? "\(m / 1440) 天" : m % 60 == 0 ? "\(m / 60) 小时" : "\(m) 分钟"
+    m % 1440 == 0 && m > 1440 ? L("\(m / 1440) 天", "\(m / 1440) days") : m == 1440 ? L("1 天", "1 day")
+        : m % 60 == 0 ? L("\(m / 60) 小时", m == 60 ? "1 hour" : "\(m / 60) hours") : L("\(m) 分钟", "\(m) min")
 }
 
 /// Claude Code's reply to `get_usage`; nil until it has arrived.
@@ -112,15 +140,15 @@ func readClaude(_ out: Data, now: Date) -> Result<Quota, QuotaProblem>? {
         if body["rate_limits_available"] as? Bool == false { return .failure(signedOut ? .signedOut : .noLimits) }
         guard let all = body["rate_limits"] as? [String: Any] else { return .failure(.failed) }
         var limits: [Limit] = []
-        for (key, label) in [("five_hour", "5 小时"), ("seven_day", "7 天")] {
+        for (key, length) in [("five_hour", 5 * 3600.0), ("seven_day", 7 * 86400.0)] {
             guard let w = all[key] as? [String: Any], let used = number(w["utilization"]) else { continue }
-            limits.append(Limit(label: label, used: share(used / 100), resets: date(w["resets_at"])))
+            limits.append(Limit(kind: .window, used: share(used / 100), resets: date(w["resets_at"]), length: length))
         }
         // Weekly limits of single models.
         for l in all["limits"] as? [[String: Any]] ?? [] where l["group"] as? String == "weekly" {
             guard let m = (l["scope"] as? [String: Any])?["model"] as? [String: Any], let name = m["display_name"] as? String,
                   let used = number(l["percent"]) else { continue }
-            limits.append(Limit(label: "7 天", group: name, used: share(used / 100), resets: date(l["resets_at"])))
+            limits.append(Limit(kind: .window, group: name, used: share(used / 100), resets: date(l["resets_at"]), length: 7 * 86400))
         }
         return limits.isEmpty ? .failure(.failed) : .success(Quota(limits: limits, plan: plan, seen: now))
     }
@@ -138,10 +166,10 @@ func readAntigravity(_ out: Data, now: Date) -> Result<Quota, QuotaProblem>? {
             .replacingOccurrences(of: " and ", with: "/")
         let windows = (g["buckets"] as? [[String: Any]] ?? []).compactMap { b -> Limit? in
             guard let left = number(b["remaining_fraction"]), b["disabled"] as? Bool != true else { return nil }
-            let w = b["window"] as? String ?? ""
-            return Limit(label: ["5h": "5 小时", "weekly": "7 天"][w] ?? w, group: name, used: share(1 - left), resets: date(b["reset_time"]))
+            let w = b["window"] as? String ?? "", length = ["5h": 5 * 3600.0, "weekly": 7 * 86400.0][w]
+            return Limit(kind: length == nil ? .model(w) : .window, group: name, used: share(1 - left), resets: date(b["reset_time"]), length: length)
         }
-        limits += windows.filter { $0.label == "5 小时" } + windows.filter { $0.label != "5 小时" }
+        limits += windows.filter { $0.length == 5 * 3600 } + windows.filter { $0.length != 5 * 3600 }
     }
     return limits.isEmpty ? .failure(.failed) : .success(Quota(limits: limits, plan: nil, seen: now))
 }
@@ -157,7 +185,7 @@ func readCodex(_ out: Data, now: Date) -> Result<Quota, QuotaProblem>? {
         }
         let limits = ["primary", "secondary"].compactMap { r[$0] as? [String: Any] }.compactMap { w -> Limit? in
             guard let used = number(w["usedPercent"]), let m = number(w["windowDurationMins"]) else { return nil }
-            return Limit(label: windowName(minutes: Int(m)), used: share(used / 100), resets: date(w["resetsAt"]))
+            return Limit(kind: .window, used: share(used / 100), resets: date(w["resetsAt"]), length: m * 60)
         }
         return limits.isEmpty ? .failure(.noLimits) : .success(Quota(limits: limits, plan: (r["planType"] as? String)?.capitalized, seen: now))
     }
@@ -184,7 +212,9 @@ func readCopilot(_ out: Data, now: Date) -> Result<Quota, QuotaProblem>? {
             guard let q = all[key], q["isUnlimitedEntitlement"] as? Bool != true,
                   let total = number(q["entitlementRequests"]), total > 0, let used = number(q["usedRequests"]) else { return nil }
             let part = number(q["remainingPercentage"]).map { 1 - $0 / 100 } ?? used / total
-            return Limit(label: q["tokenBasedBilling"] as? Bool == true ? "本月积分" : "本月请求", used: share(part), left: max(0, total - used), resets: date(q["resetDate"]))
+            let resets = date(q["resetDate"])
+            return Limit(kind: q["tokenBasedBilling"] as? Bool == true ? .monthlyCredits : .monthlyRequests, used: share(part), left: max(0, total - used), resets: resets,
+                         length: resets.flatMap { d in wallClock.date(byAdding: .month, value: -1, to: d).map { d.timeIntervalSince($0) } })
         }
         return limits.isEmpty ? .failure(.noLimits) : .success(Quota(limits: Array(limits.prefix(1)), plan: nil, seen: now))
     }
@@ -201,8 +231,9 @@ func readZCode(line: String) -> Quota? {
         guard let name = b["show_name"] as? String, let total = number(b["total_units"]), total > 0, let left = number(b["remaining_units"]) else { continue }
         let sum = (totals[name]?.0 ?? 0) + total, rest = (totals[name]?.1 ?? 0) + max(0, left)
         totals[name] = (sum, rest)
-        let l = Limit(label: name, used: share(1 - rest / sum), left: rest, resets: date(b["period_end"]))
-        if let i = limits.firstIndex(where: { $0.label == name }) { limits[i] = l } else { limits.append(l) }
+        let from = date(b["period_start"]), to = date(b["period_end"])
+        let l = Limit(kind: .model(name), used: share(1 - rest / sum), left: rest, resets: to, length: from.flatMap { a in to.map { $0.timeIntervalSince(a) } })
+        if let i = limits.firstIndex(where: { $0.kind == .model(name) }) { limits[i] = l } else { limits.append(l) }
     }
     let plan = ((data["plans"] as? [[String: Any]])?.first?["name"] as? String)?.replacingOccurrences(of: "ZCode ", with: "")
     return limits.isEmpty ? nil : Quota(limits: limits, plan: plan, seen: seen)
@@ -230,34 +261,21 @@ func readWorkBuddy(status: Int, body: Data, now: Date) -> Result<Quota, QuotaPro
         total += max(0, number(p["CycleTotalCapacity"]) ?? 0); left += max(0, number(p["CycleRemainCapacity"]) ?? 0)
     }
     let name = data["SubscriptionPackageName"] as? String
-    return .success(Quota(limits: [Limit(label: "积分", used: total > 0 ? share(1 - left / total) : 1, left: left)], plan: name?.isEmpty == false ? name : nil, seen: now))
+    return .success(Quota(limits: [Limit(kind: .credits, used: total > 0 ? share(1 - left / total) : 1, left: left)], plan: name?.isEmpty == false ? name : nil, seen: now))
 }
 
 // MARK: - Asking
 
 struct Asker {
-    var home = FileManager.default.homeDirectoryForCurrentUser
-    var folders: [String] = {
-        let h = NSHomeDirectory()
-        return ["\(h)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(h)/.claude/local", "\(h)/.npm-global/bin", "\(h)/.bun/bin", "/Applications/Codex.app/Contents/Resources"]
-    }()
+    var finder = Finder()
     var seconds = 45.0
+    private var home: URL { finder.home }
+    private var folders: [String] { finder.folders }
 
-    func program(_ a: Agent) -> URL? {
-        guard let c = a.command else { return nil }
-        return folders.map { URL(fileURLWithPath: $0).appendingPathComponent(c) }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
+    func program(_ a: Agent) -> URL? { a.asksProgram ? Kit.of(a).command.flatMap(finder.program) : nil }
 
-    /// Tools on this Mac whose allowance can be shown.
-    func found() -> [Agent] {
-        Agent.allCases.filter { a in
-            switch a {
-            case .zcode: FileManager.default.fileExists(atPath: home.appendingPathComponent(".zcode/v2").path)
-            case .workbuddy: FileManager.default.fileExists(atPath: home.appendingPathComponent(".workbuddy-ai").path)
-            default: program(a) != nil
-            }
-        }
-    }
+    /// Tools on this Mac whose limits can be shown.
+    func found() -> [Agent] { finder.look().filter(\.hasLimits).compactMap(\.kit.agent) }
 
     /// Blocks until the tool has answered; call it off the main thread. WorkBuddy is asked by WorkBuddy.swift.
     func ask(_ a: Agent, pace: Pace = Pace()) -> Result<Quota, QuotaProblem> {

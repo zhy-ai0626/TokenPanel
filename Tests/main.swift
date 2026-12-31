@@ -1,5 +1,6 @@
 import Foundation
 
+Speech.english = false
 var passed = 0, failed = 0
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
     if ok { passed += 1 } else { failed += 1; print("FAIL line \(line): \(what)") }
@@ -43,7 +44,7 @@ check(report(.week).buckets.count == 7 && report(.week).buckets.first!.start == 
 check(report(.month).buckets.count == 30 && report(.quarter).buckets.count == 90, "30 and 90 days")
 check(report(.quarter).total.total == 113 + 18 + 9, "August is outside 90 days")
 let all = report(.all)
-check(all.unit == "每周" && all.total.total == 1140, "a long history is shown by week")
+check(all.trend == "每周趋势" && all.total.total == 1140, "a long history is shown by week")
 for s in [Span.week, .month, .quarter, .all] {
     var sum = 0; report(s).buckets.forEach { $0.parts.values.forEach { sum += $0.total } }
     check(sum == report(s).total.total, "\(s.rawValue): columns add up to the total")
@@ -138,7 +139,7 @@ let ag = got(readAntigravity(d(#"{"status":"SUCCESS","command":{"name":"usage","
 check(ag?.limits.map(\.label) == ["5 小时", "7 天", "7 天"] && ag?.limits.map(\.group) == ["Gemini", "Gemini", "Claude/GPT"] && ag?.limits[0].used == 0.25 && ag?.limits[0].resets == nil, "agy's limits, what is left turned into what is used")
 
 let cx = #"{"id":1,"result":{}}"# + "\n" + #"{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1798580341},"secondary":null,"planType":"plus"}}}"#
-check(got(readCodex(d(cx), now: now))?.limits == [Limit(label: "5 小时", used: 1, resets: Date(timeIntervalSince1970: 1798580341))], "Codex's limits")
+check(got(readCodex(d(cx), now: now))?.limits == [Limit(kind: .window, used: 1, resets: Date(timeIntervalSince1970: 1798580341), length: 18000)], "Codex's limits")
 check(why(readCodex(d(#"{"id":2,"error":{"message":"codex account authentication required"}}"#), now: now)) == .signedOut, "Codex without a sign-in")
 
 func framed(_ s: String) -> String { "Content-Length: \(s.utf8.count)\r\n\r\n\(s)" }
@@ -151,7 +152,7 @@ check([0, 0.001, 0.5, 0.996, 1].map(percentText) == ["0%", "<1%", "50%", "99%", 
 check(why(readCodex(d(#"{"id":2,"error":{"message":"chatgpt authentication required to read rate limits"}}"#), now: now)) == .noLimits, "Codex with an API key")
 check(readCopilot(d(String(cp.dropLast(5))), now: now) == nil && readCopilot(d(""), now: now) == nil, "a cut message waits for the rest")
 
-let zl = #"[2026-12-28 22:48:36.013] [info] [usage-stats] billing/balance 请求完成 {"payload":{"data":{"server_time":1798469316,"plans":[{"name":"ZCode Start Plan"}],"balances":[{"show_name":"GLM-5.4","total_units":3000000,"remaining_units":3000000,"period_end":1798473599},{"show_name":"GLM-5.3-Flash","total_units":5000000,"remaining_units":1000000,"period_end":1798473599}]}}}"#
+let zl = #"[2026-12-28 22:48:36.013] [info] [usage-stats] billing/balance 请求完成 {"payload":{"data":{"server_time":1798469316,"plans":[{"name":"ZCode Start Plan"}],"balances":[{"show_name":"GLM-5.4","total_units":3000000,"remaining_units":3000000,"period_end":1798473599},{"show_name":"GLM-5.3-Flash","total_units":5000000,"remaining_units":1000000,"period_start":1798387200,"period_end":1798473599}]}}}"#
 let zc = readZCode(line: zl)
 check(zc?.plan == "Start Plan" && zc?.limits.map(\.left) == [3e6, 1e6] && zc?.limits[1].used == 0.8 && zc?.seen == Date(timeIntervalSince1970: 1798469316), "ZCode's last balance")
 check(readZCode(line: "[info] billing/balance 请求失败 {}") == nil, "a failed request is no balance")
@@ -159,6 +160,39 @@ check(readZCode(line: "[info] billing/balance 请求失败 {}") == nil, "a faile
 let wb = #"{"code":0,"data":{"SubscriptionPackageName":"Free","Packages":[{"CycleTotalCapacity":"100","CycleRemainCapacity":"40"},{"CycleTotalCapacity":300,"CycleRemainCapacity":60}]}}"#
 check({ if case .success(let q) = readWorkBuddy(status: 200, body: d(wb), now: now) { return q.limits[0].left == 100 && q.limits[0].used == 0.75 }; return false }(), "WorkBuddy's credits, as text or numbers")
 check(readWorkBuddy(status: 401, body: d("{}"), now: now) == .failure(.signedOut) && readWorkBuddy(status: 200, body: d("<html>"), now: now) == .failure(.failed), "WorkBuddy without an answer")
+
+// Where a limit stands in its period
+func limit(_ hours: Double, left: Double) -> Limit { Limit(kind: .window, used: 0.5, resets: now.addingTimeInterval(left * 3600), length: hours * 3600) }
+check(abs((limit(5, left: 5 - 23 / 60.0).passed(now) ?? 9) - 23 / 300.0) < 1e-9 && limit(5, left: 5 - 23 / 60.0).place(now) == "23 分钟 / 5 小时", "minutes of a short period")
+check(limit(5, left: 2).place(now) == "3 小时 / 5 小时" && limit(5, left: 0.375).place(now) == "4 小时 37 分 / 5 小时", "hours of a short period")
+check(limit(168, left: 6).place(now) == "第 7 天（共 7 天）" && limit(168, left: 168).place(now) == "第 1 天（共 7 天）" && limit(168, left: 0.001).place(now) == "第 7 天（共 7 天）", "days of a long period")
+check(limit(24, left: 6).place(now) == "18 小时 / 1 天", "a period of one day counts hours")
+check(limit(5, left: 0).passed(now) == nil && limit(5, left: -1).passed(now) == nil && limit(5, left: 5.05).passed(now) == 0 && limit(5, left: 9).passed(now) == nil, "no line for a period that has ended or fits no clock")
+check(Limit(kind: .credits, used: 0.1).passed(now) == nil && Limit(kind: .window, used: 0, length: 18000).place(now) == nil, "nor without a reset time")
+check(cl?.limits.map(\.length) == [18000, 604800, 604800] && ag?.limits.map(\.length) == [18000, 604800, 604800] && zc?.limits.map(\.length) == [nil, 86399], "the tools' periods")
+check(cop?.limits[0].length == 31 * 86400 && cop?.limits[0].label == "本月请求", "Copilot's month is as long as the month before the reset")
+check(Limit(kind: .model("GLM"), used: 0, resets: now.addingTimeInterval(3600), length: 86399).place(now) == "22 小时 59 分 / 1 天", "ZCode's day lacks a second")
+for (zone, day, next) in [("Africa/Cairo", "2026-04-24 08:00", "2026-04-25 03:00"), ("America/Santiago", "2026-09-06 14:00", "2026-09-07 09:00")] {
+    check(resetText(at(next), now: at(day), zone: TimeZone(identifier: zone)!) == "明天 06:00 重置", "tomorrow, where the clocks change at midnight: \(zone)")
+}
+let utc = TimeZone(secondsFromGMT: 0)!, east = TimeZone(identifier: "Asia/Shanghai")!
+func reset(_ s: String, _ zone: TimeZone = utc) -> String { resetText(at(s), now: at("2026-12-30 14:56"), zone: zone) }
+check(reset("2026-12-30 20:00") == "20:00 重置" && reset("2026-12-31 06:00") == "明天 06:00 重置" && reset("2027-01-01 06:00") == "周五 06:00 重置", "reset times of this week")
+check(reset("2027-01-06 06:00") == "1月6日 06:00 重置" && reset("2026-12-30 14:00") == "已重置", "later and past resets")
+check(reset("2026-12-30 20:00", east) == "明天 04:00 重置", "in the Mac's time zone")
+check(resetText(at("2026-12-31 00:00").addingTimeInterval(-0.5), now: at("2026-12-30 14:56"), zone: utc) == "明天 00:00 重置", "23:59:59 is midnight")
+
+// English
+Speech.english = true
+let english = [reset("2026-12-30 20:00"), reset("2026-12-31 06:00"), reset("2027-01-01 06:00"), reset("2027-01-06 06:00"), limit(5, left: 0.375).place(now)!, limit(168, left: 6).place(now)!, untilText(at("2026-12-30 03:00"), now: now), agoText(now.addingTimeInterval(-90000), now: now)]
+check(english == ["Resets 20:00", "Resets Thu 06:00", "Resets Fri 06:00", "Resets Jan 6 06:00", "4 h 37 min / 5 h", "Day 7 of 7", "Resets in 2 h 4 min", "1 day ago"], "English times: \(english)")
+let said = Span.allCases.flatMap { s -> [String] in let r = makeReport(snap, span: s, only: nil, now: now); return [s.name, r.trend] + r.buckets.flatMap { [$0.label, $0.title] } }
+    + Tool.allCases.map(\.name) + (cl!.limits + ag!.limits + cop!.limits + zc!.limits + [Limit(kind: .credits, used: 0), Limit(kind: .monthlyCredits, used: 0)]).map(\.label)
+    + [QuotaProblem.signedOut, .noRecord, .failed, .noLimits].flatMap { p in Agent.allCases.map { p.text($0) } } + [costText(of: Usage(input: 5, unpriced: 5)), Words(BadData(what: "x")).text]
+check(said.allSatisfy { $0.range(of: "\\p{Han}", options: .regularExpression) == nil }, "no Chinese left in English: \(said.filter { $0.range(of: "\\p{Han}", options: .regularExpression) != nil }.prefix(5))")
+Speech.english = false
+check(Language.system.isEnglish(preferred: ["zh-Hans-US", "en-US"]) == false && Language.system.isEnglish(preferred: ["zh-Hant-TW"]) == false && Language.system.isEnglish(preferred: ["en-US", "zh-Hans"]) && Language.system.isEnglish(preferred: ["fr-FR"]), "the system's first language decides")
+check(!Language.zh.isEnglish(preferred: ["en-US"]) && Language.en.isEnglish(preferred: ["zh-Hans"]), "a chosen language wins")
 
 // The engine, played by small shell scripts
 func leftovers() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path).filter { $0.hasPrefix("TokenPanel-") }) }
@@ -204,11 +238,33 @@ func tool(_ name: String, _ script: String) throws -> Asker {
     let f = folder.appendingPathComponent(name)
     try ("#!/bin/bash\n" + script).write(to: f, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path)
-    return Asker(home: box, folders: [folder.path], seconds: 3)
+    return Asker(finder: Finder(home: box, folders: [folder.path], app: { _ in nil }), seconds: 3)
 }
 let child = box.appendingPathComponent("child")
 let stays = try tool("claude", "read a; read b; [[ $b == *get_usage* ]] || exit 1\ncat <<'E'\n\(usage)\nE\nsleep 60 & echo $! > '\(child.path)'; wait")
 check(stays.found() == [.claude], "only installed tools are found")
+func finding(_ a: Agent, home: URL, folders: [String] = [], apps: [String] = []) -> Finding {
+    Finder(home: home, folders: folders, app: { apps.contains($0) ? URL(fileURLWithPath: "/Applications/X.app") : nil }).look(for: Kit.of(a))
+}
+let house = box.appendingPathComponent("house")
+check(!finding(.zcode, home: house).installed && !finding(.zcode, home: house).leftover, "nothing there, nothing found")
+try FileManager.default.createDirectory(at: house.appendingPathComponent(".zcode"), withIntermediateDirectories: true)
+check(!finding(.zcode, home: house).leftover, "a bare folder proves nothing")
+try FileManager.default.createDirectory(at: house.appendingPathComponent(".zcode/v2/logs"), withIntermediateDirectories: true)
+check(finding(.zcode, home: house).leftover && !finding(.zcode, home: house).hasLimits, "a removed tool leaves its records")
+check(finding(.zcode, home: house, apps: ["dev.zcode.app"]).hasLimits, "ZCode's app is enough: its log has the balance")
+check(finding(.claude, home: house, apps: ["com.anthropic.claudefordesktop"]).needsProgram && !finding(.claude, home: house, apps: ["com.anthropic.claudefordesktop"]).hasLimits, "Claude's app alone cannot be asked")
+check(finding(.claude, home: house, folders: stays.finder.folders).proofs.map(\.name) == ["命令行"], "what it was found by")
+check(Finder(home: house, folders: [box.path], app: { _ in nil }).program("house") == nil, "a folder is no program")
+check(Set(Kit.all.map(\.tool)).count == Kit.all.count && Set(Kit.all.compactMap(\.agent)) == Set(Agent.allCases), "every tool is listed once, and every limit has its tool")
+let etc = box.appendingPathComponent("etc")
+try FileManager.default.createDirectory(at: etc.appendingPathComponent("paths.d"), withIntermediateDirectories: true)
+try "/usr/bin\n/usr/local/bin\n".write(to: etc.appendingPathComponent("paths"), atomically: true, encoding: .utf8)
+try "/opt/some/bin\nrelative\n".write(to: etc.appendingPathComponent("paths.d/x"), atomically: true, encoding: .utf8)
+for v in ["v9.1.0", "v22.3.0"] { try FileManager.default.createDirectory(at: house.appendingPathComponent(".nvm/versions/node/\(v)/bin"), withIntermediateDirectories: true) }
+let usual = Finder.usualFolders(home: house.path, system: etc.path)
+check(usual.contains("/opt/some/bin") && !usual.contains("relative") && usual.filter { $0 == "/usr/local/bin" }.count == 1, "the system's own folders, each once")
+check(usual.filter { $0.contains(".nvm") }.map { $0.contains("v22") } == [true, false], "the newest Node first")
 let asked = Date()
 check(got(stays.ask(.claude))?.limits.first?.used == 0.53 && Date().timeIntervalSince(asked) < 3, "a program that keeps running is stopped once it has answered")
 Thread.sleep(forTimeInterval: 0.3)

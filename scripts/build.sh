@@ -19,9 +19,9 @@ if ! engine_ok; then
   engine_ok || { echo "The engine files do not match their checksums." >&2; exit 1; }
 fi
 
-swiftc -swift-version 5 Sources/{Core,Quota,Engine,Schedule}.swift Tests/main.swift -o "$work/tests"
+swiftc -swift-version 5 Sources/{Words,Core,Finder,Quota,Engine,Schedule}.swift Tests/main.swift -o "$work/tests"
 "$work/tests"
-swiftc -swift-version 5 -parse-as-library Sources/{Core,Quota,Engine,WorkBuddy}.swift Tests/signin.swift -o "$work/signin"
+swiftc -swift-version 5 -parse-as-library Sources/{Words,Core,Finder,Quota,Engine,WorkBuddy}.swift Tests/signin.swift -o "$work/signin"
 "$work/signin"
 
 app="$work/TokenPanel.app/Contents"
@@ -42,9 +42,10 @@ cat > "$app/Info.plist" <<P
 <key>CFBundleExecutable</key><string>TokenPanel</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

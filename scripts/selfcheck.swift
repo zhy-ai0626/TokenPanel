@@ -25,6 +25,21 @@ import SwiftUI
                 d.store.take(.success(old), from: .codex); say(d.store.quotas[.codex] == q, "an older record does not replace a newer answer")
                 d.store.take(.failure(.failed), from: .codex); say(d.store.quotas[.codex] == q, "a passing failure keeps the last figures")
             }
+            say(d.store.quotas.values.contains { $0.limits.contains { $0.passed(Date()) != nil } }, "some limits have a time line")
+            let had = d.store.language
+            d.showSettings(); await wait(0.8); let sw = d.settings!
+            say(sw.isVisible && sw.isKeyWindow && !d.store.findings.isEmpty, "settings open: \(d.store.findings.filter(\.installed).map(\.kit.tool.name))")
+            d.store.language = .en; await wait(0.6); save(v, "live-en"); save(sw.contentView!, "live-settings-en")
+            say(sw.title == "TokenPanel Settings" && NSApp.mainMenu?.item(at: 1)?.submenu?.title == "Edit" && Store(engine: nil).language == .en, "English everywhere, and remembered")
+            d.store.language = .zh; await wait(0.6); save(sw.contentView!, "live-settings")
+            say(sw.title == "TokenPanel 设置" && NSApp.mainMenu?.item(at: 1)?.submenu?.title == "编辑", "and Chinese again")
+            for (i, x) in [195.0, 235, 305].enumerated() {
+                let p = NSPoint(x: x, y: 560 - 26)
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { sw.sendEvent(NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sw.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!); await wait(0.1) }
+                await wait(0.4); save(sw.contentView!, "live-settings-\(i)")
+            }
+            sw.performClose(nil); await wait(0.4); say(d.settings == nil && w.isVisible, "closing the settings leaves the panel"); w.makeKeyAndOrderFront(nil)
+            d.store.language = had
             let one = d.store.shownAgents[0]; d.store.hidden = [one]; await wait(0.3); say(!d.store.shownAgents.contains(one) && Store(engine: nil).hidden == [one], "a tool switched off stays off")
             // Without the card the rest of the page is always at the same place.
             d.store.hidden = Set(Agent.allCases); await wait(0.6)

@@ -16,6 +16,8 @@ enum Paint {
     static let text = adaptive(0x191919, 0xefefef)
     static let soft = adaptive(0x666666, 0x9c9c9c)
     static let warn = adaptive(0xb45309, 0xe9a23b)
+    static let full = adaptive(0xe9a93a, 0xe0a030)
+    static let calm = adaptive(0x3f78d8, 0x5b8fe6)
 }
 
 extension Tool {
@@ -41,7 +43,7 @@ private extension EnvironmentValues {
     var tight: Bool { get { self[TightKey.self] } set { self[TightKey.self] = newValue } }
 }
 
-private struct Card<Content: View>: View {
+struct Card<Content: View>: View {
     @Environment(\.tight) private var tight
     @ViewBuilder var content: Content
     var body: some View {
@@ -51,7 +53,7 @@ private struct Card<Content: View>: View {
     }
 }
 
-private struct Choice<T: Hashable>: View {
+struct Choice<T: Hashable>: View {
     var items: [(T, String)]
     @Binding var pick: T
     var body: some View {
@@ -95,32 +97,22 @@ struct PanelView: View {
         }
         .foregroundStyle(Paint.text)
         .background(Paint.back)
+        .id(store.language)   // Every text is made anew.
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text("Token 用量").font(.system(size: 15, weight: .bold))
+            Text(L("Token 用量", "Token usage")).font(.system(size: 15, weight: .bold))
             Spacer()
             if store.busy { ProgressView().controlSize(.small) }
             Button { store.refresh(); store.askQuotas(after: 20) } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(.plain).disabled(store.busy && !store.quietly).help("重新统计").accessibilityLabel("重新统计")
+                .buttonStyle(.plain).disabled(store.busy && !store.quietly).help(L("重新统计", "Count again")).accessibilityLabel(L("重新统计", "Count again"))
             Menu {
-                Picker("菜单栏显示", selection: $store.menuBar) {
-                    Text("今天的 Token").tag("tokens"); Text("今天的估算费用").tag("cost"); Text("只显示图标").tag("none")
-                }
-                Toggle("在程序坞显示", isOn: $store.dock)
-                Menu("显示哪些额度") {
-                    ForEach(store.agents, id: \.self) { a in
-                        Toggle(a.name, isOn: Binding(get: { !store.hidden.contains(a) },
-                                                     set: { if $0 { store.hidden.remove(a) } else { store.hidden.insert(a) } }))
-                    }
-                }
-                if store.workbuddy.signedIn { Button("退出 WorkBuddy 登录") { store.signOutWorkBuddy() } }
-                Button("更新价格表（需要联网）") { store.refresh(prices: true) }.disabled(store.busy)
+                Button(L("设置…", "Settings…")) { store.openSettings?() }
                 Divider()
-                Button("退出 TokenPanel") { NSApp.terminate(nil) }
+                Button(L("退出 TokenPanel", "Quit TokenPanel")) { NSApp.terminate(nil) }
             } label: { Image(systemName: "gearshape") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("设置").accessibilityLabel("设置")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L("设置", "Settings")).accessibilityLabel(L("设置", "Settings"))
         }
         .padding(.horizontal, 16).padding(.vertical, 11)
     }
@@ -128,22 +120,22 @@ struct PanelView: View {
     private var main: some View {
         VStack(alignment: .leading, spacing: store.pie ? 8 : 12) {
             if let e = store.error {
-                Label(e, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Paint.warn)
+                Label(e.text, systemImage: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Paint.warn)
                     .textSelection(.enabled)
             }
             if !store.shownAgents.isEmpty { QuotaCard(store: store) }
             if let r = store.report {
                 HStack {
-                    Choice(items: Span.allCases.map { ($0, $0.rawValue) }, pick: $store.span)
+                    Choice(items: Span.allCases.map { ($0, $0.name) }, pick: $store.span)
                     Spacer()
-                    Choice(items: [(false, "条形图"), (true, "饼图")], pick: $store.pie)
+                    Choice(items: [(false, L("条形图", "Bars")), (true, L("饼图", "Pies"))], pick: $store.pie)
                 }
                 Cards(total: r.total, compact: store.pie)
                 Trend(report: r, byCost: $store.byCost, only: $store.only, compact: store.pie)
                 Shares(report: r, store: store)
                 Text(notes(r)).font(.system(size: store.pie ? 10 : 11)).foregroundStyle(Paint.soft).fixedSize(horizontal: false, vertical: true)
             } else if store.error == nil {
-                HStack { Spacer(); ProgressView("正在读取本机记录…"); Spacer() }.padding(.vertical, 120)
+                HStack { Spacer(); ProgressView(L("正在读取本机记录…", "Reading the records on this Mac…")); Spacer() }.padding(.vertical, 120)
             }
         }
         .environment(\.tight, store.pie)
@@ -151,15 +143,16 @@ struct PanelView: View {
     }
 
     private func notes(_ r: Report) -> String {
-        var s = "费用按公开价格估算，不是账单。隔离派活的记录删掉后不会算进来。"
+        var s = L("费用按公开价格估算，不是账单。隔离派活的记录删掉后不会算进来。", "Costs are estimates from public prices, not a bill. Records that were deleted are not counted. ")
         if store.pie && r.total.unpriced > 0 {
-            s = "费用是估算，不是账单；带 + 的还缺 \(tokenText(r.total.unpriced)) 没有价格的 Token。隔离派活删掉的记录不算在内。"
+            s = L("费用是估算，不是账单；带 + 的还缺 \(tokenText(r.total.unpriced)) 没有价格的 Token。隔离派活删掉的记录不算在内。",
+                  "Costs are estimates, not a bill; + means that \(tokenText(r.total.unpriced)) tokens without a price are missing. Deleted records are not counted. ")
         } else {
-        if r.total.unpriced > 0 { s += "有 \(tokenText(r.total.unpriced)) Token 找不到价格，没有计入费用。" }
-        if r.total.unpriced > 0 || r.total.partlyPriced { s += "带 + 的金额还缺这一部分。" }
+        if r.total.unpriced > 0 { s += L("有 \(tokenText(r.total.unpriced)) Token 找不到价格，没有计入费用。", "\(tokenText(r.total.unpriced)) tokens have no known price and are left out of the costs. ") }
+        if r.total.unpriced > 0 || r.total.partlyPriced { s += L("带 + 的金额还缺这一部分。", "Amounts with + lack that part. ") }
         }
         if store.zone.secondsFromGMT(for: store.now) != TimeZone.current.secondsFromGMT(for: store.now) {
-            s += "日期按 \(store.zone.identifier) 时间划分，和这台 Mac 现在的时区不同，改法见 README。"
+            s += L("日期按 \(store.zone.identifier) 时间划分，和这台 Mac 现在的时区不同，改法见设置。", "Days follow \(store.zone.identifier) time, which differs from this Mac's; see the settings. ")
         }
         return s
     }
@@ -167,10 +160,10 @@ struct PanelView: View {
     private var footer: some View {
         HStack {
             Image(systemName: "lock.fill")
-            Text("用量只读本机记录，不上传").help("额度由各工具用自己的登录去查，会联网；这个 App 不读取它们的密码或登录凭证。WorkBuddy 例外：在浏览器登录后，凭证存在这台 Mac 的钥匙串里，只发给 www.workbuddy.ai 查积分。")
+            Text(L("用量只读本机记录，不上传", "Reads local records only, uploads nothing")).help(privacyText())
             Spacer()
-            if let n = store.note { Text(n) }
-            if let s = store.snap { Text("更新于 " + agoText(s.updated, now: store.now)) }
+            if let n = store.note { Text(n.text) }
+            if let s = store.snap { Text(L("更新于 ", "Updated ") + agoText(s.updated, now: store.now)) }
         }
         .font(.system(size: 11)).foregroundStyle(Paint.soft).padding(.horizontal, 16).padding(.vertical, 8)
     }
@@ -185,10 +178,10 @@ private struct QuotaCard: View {
         Card {
             VStack(alignment: .leading, spacing: tight ? 6 : 10) {
                 HStack {
-                    Text("额度").font(.system(size: 13, weight: .semibold))
-                    Text("已用比例").font(.system(size: 11)).foregroundStyle(Paint.soft)
+                    Text(L("额度", "Limits")).font(.system(size: 13, weight: .semibold))
+                    Text(timed ? L("已用比例，竖线是时间进度", "Share used; the line marks the time") : L("已用比例", "Share used")).font(.system(size: 11)).foregroundStyle(Paint.soft)
                     Spacer()
-                    if tight { Text("停在上面看重置时间").font(.system(size: 11)).foregroundStyle(Paint.soft) }
+                    if tight { Text(L("停在上面看重置时间", "Hover to see the resets")).font(.system(size: 11)).foregroundStyle(Paint.soft) }
                 }
                 ForEach(store.shownAgents, id: \.self) { a in
                     HStack(alignment: .top, spacing: 12) {
@@ -205,6 +198,8 @@ private struct QuotaCard: View {
         }
     }
 
+    private var timed: Bool { store.shownAgents.contains { store.quotas[$0]?.limits.contains { $0.passed(store.now) != nil } == true } }
+
     /// Plan, and the age of figures that are not fresh.
     private func under(_ a: Agent) -> String? {
         guard let q = store.quotas[a] else { return nil }
@@ -213,7 +208,8 @@ private struct QuotaCard: View {
 
     private func age(_ a: Agent) -> String? {
         guard let q = store.quotas[a], store.now.timeIntervalSince(q.seen) > 20 * 60 else { return nil }
-        return agoText(q.seen, now: store.now) + "的记录"
+        let ago = agoText(q.seen, now: store.now)
+        return L(ago + "的记录", "From " + ago)
     }
 
     @ViewBuilder private func row(_ a: Agent) -> some View {
@@ -230,16 +226,16 @@ private struct QuotaCard: View {
         } else {
             HStack(spacing: 8) {
                 if a == .workbuddy && store.signingIn {
-                    Text("请在浏览器里完成登录…").foregroundStyle(Paint.soft)
-                    Button("取消") { store.cancelSignIn() }.controlSize(.mini)
+                    Text(L("请在浏览器里完成登录…", "Please sign in in the browser…")).foregroundStyle(Paint.soft)
+                    Button(L("取消", "Cancel")) { store.cancelSignIn() }.controlSize(.mini)
                 } else {
-                    let said = store.problems[a]?.text(a) ?? "正在读取…"
-                    Text(said).foregroundStyle(Paint.soft).help(said)
+                    let said = store.problems[a]?.text(a) ?? L("正在读取…", "Reading…")
+                    Text(said).foregroundStyle(Paint.soft).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(said)
                     if a == .workbuddy && store.problems[a] != nil {
-                        Button(store.workbuddy.signedIn ? "重新登录" : "用浏览器登录") { store.signInWorkBuddy() }.controlSize(.mini)
-                            .help("登录凭证存在这台 Mac 的钥匙串里，只发给 www.workbuddy.ai 查积分。")
+                        Button(store.workbuddy.signedIn ? L("重新登录", "Sign in again") : L("用浏览器登录", "Sign in with the browser")) { store.signInWorkBuddy() }.controlSize(.mini)
+                            .help(L("登录凭证存在这台 Mac 的钥匙串里，只发给 www.workbuddy.ai 查积分。", "The pass stays in this Mac's keychain and goes to www.workbuddy.ai only, to read the credits."))
                     } else if store.problems[a] == .signedOut, let c = a.signIn {
-                        Text("在终端运行 \(c)").foregroundStyle(Paint.soft).textSelection(.enabled)
+                        Text(L("在终端运行 \(c)", "Run \(c) in Terminal")).foregroundStyle(Paint.soft).textSelection(.enabled)
                     }
                 }
                 Spacer(minLength: 0)
@@ -251,39 +247,75 @@ private struct QuotaCard: View {
     private func cell(_ l: Limit) -> some View {
         let over = l.resets.map { $0 <= store.now } ?? false   // The figure belongs to a period that has ended.
         let name = [l.group, l.label].compactMap { $0 }.joined(separator: " ")
-        let value = over ? "—" : l.left.map { "剩 " + tokenText(Int($0)) } ?? percentText(l.used)
-        let when = l.resets.map { untilText($0, now: store.now) }
+        let value = over ? "—" : l.left.map { L("剩 ", "Left ") + tokenText(Int($0)) } ?? percentText(l.used)
         let hot = !over && l.used >= 0.8
+        let place = l.place(store.now), resets = l.resets.map { resetText($0, now: store.now) }
+        let meter = Meter(part: over ? 0 : l.used, color: hot ? Paint.full : Paint.calm, mark: l.passed(store.now))
         return VStack(spacing: 4) {
             HStack(spacing: 6) {
                 Text(name).foregroundStyle(Paint.soft).lineLimit(1).layoutPriority(1)
-                if tight { Meter(part: over ? 0 : l.used, color: hot ? Paint.warn : Paint.text).frame(minWidth: 24) } else { Spacer(minLength: 4) }
+                if tight { meter.frame(minWidth: 24) } else { Spacer(minLength: 4) }
                 Text(value).fontWeight(.semibold).foregroundStyle(hot ? Paint.warn : Paint.text).fixedSize()
             }
             if !tight {
-                Meter(part: over ? 0 : l.used, color: hot ? Paint.warn : Paint.text)
-                if let when { Text(when).font(.system(size: 10)).foregroundStyle(Paint.soft).frame(maxWidth: .infinity, alignment: .leading) }
+                meter.padding(.vertical, 1)
+                if place != nil || resets != nil {
+                    HStack(spacing: 6) {
+                        if let place { Text(place) }
+                        Spacer(minLength: 0)
+                        if let resets { Text(resets).fixedSize() }
+                    }
+                    .font(.system(size: 10).monospacedDigit()).foregroundStyle(Paint.soft).lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
         }
         .font(.system(size: 11).monospacedDigit()).frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .help([name, over ? nil : "已用 " + percentText(l.used), when].compactMap { $0 }.joined(separator: "，"))
+        .help(details(l, name, over: over, place: place, resets: resets))
         .accessibilityElement(children: .combine)
+    }
+
+    private func details(_ l: Limit, _ name: String, over: Bool, place: String?, resets: String?) -> String {
+        var lines = [name]
+        if !over { lines.append(L("额度已用 \(percentText(l.used))", "\(percentText(l.used)) of the limit used")) }
+        if let part = l.passed(store.now), let place { lines.append(L("时间已过 \(percentText(part))：\(place)", "\(percentText(part)) of the time gone: \(place)")) }
+        if let resets { lines.append(resets) }
+        if !over, let r = l.resets { lines.append(untilText(r, now: store.now)) }
+        return lines.joined(separator: "\n")
     }
 }
 
 private struct Meter: View {
     var part: Double
     var color: Color
+    /// Where the time stands, as a line across the bar.
+    var mark: Double?
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Paint.track)
                 Capsule().fill(color).frame(width: part > 0 ? max(3, g.size.width * min(1, part)) : 0)
             }
+            .overlay(alignment: .leading) {
+                if let mark {
+                    Capsule().fill(Paint.text).frame(width: 2, height: 12)
+                        .padding(1).background(Paint.card, in: Capsule())   // A gap on both sides, so it shows on the bar too.
+                        .offset(x: min(g.size.width - 3, max(-1, g.size.width * mark - 2)))
+                }
+            }
         }
         .frame(height: 6).accessibilityHidden(true)
     }
+}
+
+/// Why a period has no costs to show.
+private func noCost(_ u: Usage) -> String {
+    u.unpriced > 0 || u.partlyPriced ? L("这段时间的用量找不到价格", "No known price for the usage in this period") : L("这段时间的用量没有产生费用", "The usage in this period cost nothing")
+}
+
+func privacyText() -> String {
+    L("额度由各工具用自己的登录去查，会联网；这个 App 不读取它们的密码或登录凭证。WorkBuddy 例外：在浏览器登录后，凭证存在这台 Mac 的钥匙串里，只发给 www.workbuddy.ai 查积分。",
+      "Each tool asks for its limits online with its own sign-in; this app never reads their passwords or passes. WorkBuddy is the exception: after you sign in in the browser, the pass stays in this Mac's keychain and goes to www.workbuddy.ai only, to read the credits.")
 }
 
 private struct Cards: View {
@@ -292,19 +324,20 @@ private struct Cards: View {
     var compact: Bool
     var body: some View {
         HStack(spacing: 8) {
-            card("估算费用", costText(of: total), "按公开价格")
-            card("总 Token", tokenText(total.total), "含缓存")
-            card("不含缓存读取", tokenText(total.withoutCacheRead), total.total > 0
-                 ? "缓存占 \(String(format: "%.0f", Double(total.cacheRead) / Double(total.total) * 100))%" : "—")
-            card("请求数", total.requests.formatted(), "模型回复次数")
+            card(L("估算费用", "Estimated cost"), costText(of: total), L("按公开价格", "At public prices"))
+            card(L("总 Token", "Total tokens"), tokenText(total.total), L("含缓存", "Including cache"))
+            card(L("不含缓存读取", "Not from cache"), tokenText(total.withoutCacheRead), total.total > 0
+                 ? cached(String(format: "%.0f%%", Double(total.cacheRead) / Double(total.total) * 100)) : "—")
+            card(L("请求数", "Requests"), total.requests.formatted(), L("模型回复次数", "Model replies"))
         }
     }
+    private func cached(_ share: String) -> String { L("缓存占 \(share)", "\(share) from cache") }
     private func card(_ name: String, _ value: String, _ small: String) -> some View {
         Card {
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.system(size: 11)).foregroundStyle(Paint.soft)
+                Text(name).font(.system(size: 11)).foregroundStyle(Paint.soft).lineLimit(1).minimumScaleFactor(0.8)
                 Text(value).font(.system(size: 18, weight: .bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
-                if !compact { Text(small).font(.system(size: 10)).foregroundStyle(Paint.soft) }
+                if !compact { Text(small).font(.system(size: 10)).foregroundStyle(Paint.soft).lineLimit(1).minimumScaleFactor(0.8) }
             }
         }
         .help(small)
@@ -329,18 +362,18 @@ private struct Trend: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(report.unit + "趋势").font(.system(size: 13, weight: .semibold))
+                    Text(report.trend).font(.system(size: 13, weight: .semibold))
                     if let t = only {
-                        Button("只看 \(t.name)  ✕") { only = nil }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Paint.soft).lineLimit(1)
+                        Button(L("只看 \(t.name)  ✕", "\(t.name) only  ✕")) { only = nil }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Paint.soft).lineLimit(1)
                     }
                     Spacer()
-                    Choice(items: [(false, "Token"), (true, "费用")], pick: $byCost)
+                    Choice(items: [(false, L("Token", "Tokens")), (true, L("费用", "Cost"))], pick: $byCost)
                 }
                 if used.isEmpty {
-                    Text("这段时间没有用量").font(.system(size: 12)).foregroundStyle(Paint.soft)
+                    Text(L("这段时间没有用量", "No usage in this period")).font(.system(size: 12)).foregroundStyle(Paint.soft)
                         .frame(maxWidth: .infinity, minHeight: height)
                 } else if byCost && report.total.cost == 0 {
-                    Text(report.total.unpriced > 0 || report.total.partlyPriced ? "这段时间的用量找不到价格" : "这段时间的用量没有产生费用")
+                    Text(noCost(report.total))
                         .font(.system(size: 12)).foregroundStyle(Paint.soft).frame(maxWidth: .infinity, minHeight: height)
                 } else {
                     chart(used).frame(height: height)
@@ -383,8 +416,8 @@ private struct Trend: View {
         let n = report.buckets.count
         let every = max(1, Int((Double(n) / 7).rounded(.up)))
         return Chart(pieces(used)) { p in
-            RectangleMark(xStart: .value("时间", Double(p.column) - 0.36), xEnd: .value("时间", Double(p.column) + 0.36),
-                          yStart: .value("用量", p.from), yEnd: .value("用量", p.to))
+            RectangleMark(xStart: .value(L("时间", "Time"), Double(p.column) - 0.36), xEnd: .value(L("时间", "Time"), Double(p.column) + 0.36),
+                          yStart: .value(L("用量", "Usage"), p.from), yEnd: .value(L("用量", "Usage"), p.to))
                 .foregroundStyle(p.tool.color)
                 .cornerRadius(p.top ? (report.buckets.count > 40 ? 1 : 2) : 0)
                 .opacity(hover == nil || hover == p.column ? 1 : 0.45)
@@ -420,7 +453,7 @@ private struct Trend: View {
                 }
             }
         }
-        .accessibilityLabel(report.unit + "用量趋势，具体数字见下面的列表")
+        .accessibilityLabel(report.trend + L("，具体数字见下面的列表", "; the lists below give the figures"))
     }
 
     private func tip(_ b: Bucket) -> some View {
@@ -440,7 +473,7 @@ private struct Trend: View {
                 .font(.system(size: 11).monospacedDigit())
             }
             if rows.count > 6 {
-                HStack { Text("其余 \(rows.count - 6) 个"); Spacer(); Text(text(rest)) }.font(.system(size: 11).monospacedDigit())
+                HStack { Text(L("其余 \(rows.count - 6) 个", "\(rows.count - 6) more")); Spacer(); Text(text(rest)) }.font(.system(size: 11).monospacedDigit())
             }
         }
         .padding(8).background(Paint.card, in: RoundedRectangle(cornerRadius: 6))
@@ -475,14 +508,15 @@ private struct Row: View {
             Text(costText(of: usage)).foregroundStyle(Paint.soft).frame(width: 62, alignment: .trailing)
         }
         .font(.system(size: 12).monospacedDigit())
-        .help("新输入 \(tokenText(usage.input)) · 输出 \(tokenText(usage.output)) · 推理 \(tokenText(usage.reasoning))\n缓存读取 \(tokenText(usage.cacheRead)) · 缓存写入 \(tokenText(usage.cacheWrite)) · 请求 \(usage.requests)")
+        .help(L("新输入 \(tokenText(usage.input)) · 输出 \(tokenText(usage.output)) · 推理 \(tokenText(usage.reasoning))\n缓存读取 \(tokenText(usage.cacheRead)) · 缓存写入 \(tokenText(usage.cacheWrite)) · 请求 \(usage.requests)",
+                "New input \(tokenText(usage.input)) · Output \(tokenText(usage.output)) · Reasoning \(tokenText(usage.reasoning))\nCache reads \(tokenText(usage.cacheRead)) · Cache writes \(tokenText(usage.cacheWrite)) · Requests \(usage.requests)"))
         .accessibilityElement(children: .combine)
     }
 }
 
 private struct Share: Identifiable {
     var name: String, usage: Usage, color: Color, tool: Tool?
-    /// What "其他" is made of.
+    /// What "Other" is made of.
     var parts: [Share] = []
     var id: String { name }
     func holds(_ t: Tool) -> Bool { tool == t || parts.contains { $0.tool == t } }
@@ -500,17 +534,17 @@ private struct Shares: View {
             let tools = report.tools.map { Share(name: $0.tool.name, usage: $0.usage, color: $0.tool.color, tool: $0.tool) }
             if store.pie {
                 HStack(alignment: .top, spacing: 8) {
-                    RingCard(title: "工具分布", icon: "terminal", all: tools, only: store.only, pick: pick, wide: models.isEmpty)
-                    if !models.isEmpty { RingCard(title: "模型分布", icon: "cpu", all: modelShares, only: nil, pick: nil, wide: false) }
+                    RingCard(title: L("工具分布", "By tool"), icon: "terminal", all: tools, only: store.only, pick: pick, wide: models.isEmpty)
+                    if !models.isEmpty { RingCard(title: L("模型分布", "By model"), icon: "cpu", all: modelShares, only: nil, pick: nil, wide: false) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             } else {
                 Card {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("按工具").font(.system(size: 13, weight: .semibold))
+                            Text(L("按工具", "By tool")).font(.system(size: 13, weight: .semibold))
                             Spacer()
-                            Text("点一行只看这个工具").font(.system(size: 11)).foregroundStyle(Paint.soft)
+                            Text(L("点一行只看这个工具", "Click a row to see only that tool")).font(.system(size: 11)).foregroundStyle(Paint.soft)
                         }
                         .padding(.bottom, 2)
                         ForEach(tools) { s in
@@ -526,7 +560,7 @@ private struct Shares: View {
                 if !models.isEmpty { modelBars }
             }
             if report.models == nil {
-                Text("“24 小时”只能按工具统计；想看各个模型，请选“今天”或更长的时间。").font(.system(size: 11)).foregroundStyle(Paint.soft)
+                Text(L("“24 小时”只能按工具统计；想看各个模型，请选“今天”或更长的时间。", "“24 hours” is counted by tool only. For the models, choose “Today” or a longer time.")).font(.system(size: 11)).foregroundStyle(Paint.soft)
             }
         }
     }
@@ -547,12 +581,12 @@ private struct Shares: View {
     private var modelBars: some View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
-                Text("按模型").font(.system(size: 13, weight: .semibold))
+                Text(L("按模型", "By model")).font(.system(size: 13, weight: .semibold))
                 ForEach(open ? models : Array(models.prefix(6)), id: \.name) { m in
                     Row(name: m.name, color: Paint.soft, usage: m.usage, most: models[0].usage.total).help(m.name)
                 }
                 if models.count > 6 {
-                    Button(open ? "收起" : "展开全部 \(models.count) 个") { open.toggle() }
+                    Button(open ? L("收起", "Show fewer") : L("展开全部 \(models.count) 个", "Show all \(models.count)")) { open.toggle() }
                         .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Paint.soft)
                 }
             }
@@ -593,7 +627,7 @@ private struct RingCard: View {
         let sorted = all.enumerated().sorted { (amount($1.element.usage), $0.offset) < (amount($0.element.usage), $1.offset) }.map(\.element)
         guard sorted.count > 7 else { return sorted }
         let rest = Array(sorted.dropFirst(6))
-        return sorted.prefix(6) + [Share(name: "其他", usage: rest.reduce(into: Usage()) { $0 += $1.usage }, color: Paint.soft.opacity(0.55), tool: nil, parts: rest)]
+        return sorted.prefix(6) + [Share(name: L("其他", "Other"), usage: rest.reduce(into: Usage()) { $0 += $1.usage }, color: Paint.soft.opacity(0.55), tool: nil, parts: rest)]
     }
 
     var body: some View {
@@ -604,10 +638,10 @@ private struct RingCard: View {
                     Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Paint.soft).frame(width: 14)
                     Text(title).font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    Choice(items: [(false, "Token"), (true, "费用")], pick: $byCost)
+                    Choice(items: [(false, L("Token", "Tokens")), (true, L("费用", "Cost"))], pick: $byCost)
                 }
                 if amount(whole) == 0 {
-                    Text(whole.unpriced > 0 || whole.partlyPriced ? "这段时间的用量找不到价格" : "这段时间的用量没有产生费用")
+                    Text(noCost(whole))
                         .font(.system(size: 12)).foregroundStyle(Paint.soft).frame(maxWidth: .infinity, minHeight: 90)
                 } else if wide {
                     HStack(spacing: 28) { ring(shares, whole); list(shares, whole) }
@@ -645,7 +679,7 @@ private struct RingCard: View {
             }
             .padding(5)
             VStack(spacing: 1) {
-                Text(shown.map { shareText(amount($0.usage), of: amount(whole)) } ?? (byCost ? "费用" : "Token")).font(.system(size: 9)).foregroundStyle(Paint.soft)
+                Text(shown.map { shareText(amount($0.usage), of: amount(whole)) } ?? (byCost ? L("费用", "Cost") : L("Token", "Tokens"))).font(.system(size: 9)).foregroundStyle(Paint.soft)
                 Text(value(shown?.usage ?? whole)).font(.system(size: 12, weight: .bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
             }
             .frame(width: 54).allowsHitTesting(false)
@@ -655,8 +689,8 @@ private struct RingCard: View {
     }
 
     private func details(_ s: Share, _ whole: Usage) -> String {
-        let more = s.parts.prefix(12).map { "\n· \($0.name)  \(value($0.usage))" }.joined() + (s.parts.count > 12 ? "\n· 还有 \(s.parts.count - 12) 个" : "")
-        return "\(s.name) \(shareText(amount(s.usage), of: amount(whole)))\n\(tokenText(s.usage.total)) Token · \(costText(of: s.usage)) · 请求 \(s.usage.requests)" + more
+        let more = s.parts.prefix(12).map { "\n· \($0.name)  \(value($0.usage))" }.joined() + (s.parts.count > 12 ? L("\n· 还有 \(s.parts.count - 12) 个", "\n· \(s.parts.count - 12) more") : "")
+        return "\(s.name) \(shareText(amount(s.usage), of: amount(whole)))\n\(tokenText(s.usage.total)) \(L("Token", "tokens")) · \(costText(of: s.usage)) · \(L("请求 \(s.usage.requests)", "\(s.usage.requests) requests"))" + more
     }
 
     private func list(_ shares: [Share], _ whole: Usage) -> some View {

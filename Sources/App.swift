@@ -1,18 +1,21 @@
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let store = Store(engine: Engine.bundled())
     private(set) var item: NSStatusItem!
     let popover = NSPopover()
     private(set) var window: NSWindow?
+    private(set) var settings: NSWindow?
 
     func applicationDidFinishLaunching(_: Notification) {
         NSApp.mainMenu = menus()
+        store.spoke = { [weak self] in self?.speak() }
+        store.openSettings = { [weak self] in self?.showSettings() }
         store.docked = { [weak self] in self?.dock() }
         dock()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let image = NSImage(systemSymbolName: "chart.bar.xaxis", accessibilityDescription: "Token 用量")
+        let image = NSImage(systemSymbolName: "chart.bar.xaxis", accessibilityDescription: L("Token 用量", "Token usage"))
         image?.isTemplate = true
         item.button?.image = image
         item.button?.imagePosition = .imageLeading
@@ -47,16 +50,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return i
         }
         let bar = NSMenu()
-        bar.addItem(menu("TokenPanel", [("关于 TokenPanel", "orderFrontStandardAboutPanel:", ""), nil, ("隐藏 TokenPanel", "hide:", "h"), nil, ("退出 TokenPanel", "terminate:", "q")]))
-        bar.addItem(menu("编辑", [("拷贝", "copy:", "c"), ("全选", "selectAll:", "a")]))
-        bar.addItem(menu("窗口", [("最小化", "performMiniaturize:", "m"), ("关闭窗口", "performClose:", "w")]))
+        bar.addItem(menu("TokenPanel", [(L("关于 TokenPanel", "About TokenPanel"), "showAbout", ""), nil, (L("设置…", "Settings…"), "showSettings", ","), nil,
+                                       (L("隐藏 TokenPanel", "Hide TokenPanel"), "hide:", "h"), nil, (L("退出 TokenPanel", "Quit TokenPanel"), "terminate:", "q")]))
+        bar.addItem(menu(L("编辑", "Edit"), [(L("拷贝", "Copy"), "copy:", "c"), (L("全选", "Select All"), "selectAll:", "a")]))
+        bar.addItem(menu(L("窗口", "Window"), [(L("最小化", "Minimize"), "performMiniaturize:", "m"), (L("关闭窗口", "Close Window"), "performClose:", "w")]))
         return bar
+    }
+
+    private func speak() {
+        NSApp.mainMenu = menus()
+        item.button?.image?.accessibilityDescription = L("Token 用量", "Token usage")
+        settings?.title = L("TokenPanel 设置", "TokenPanel Settings")
+        label()
+    }
+
+    /// The system's own About window would ignore the language chosen here.
+    @objc func showAbout() {
+        showSettings()
+        settings?.contentView = NSHostingView(rootView: SettingsView(store: store, page: .data))
+    }
+
+    @objc func showSettings() {
+        store.look()
+        if settings == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 560), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.contentView = NSHostingView(rootView: SettingsView(store: store))
+            w.center()
+            settings = w
+        }
+        settings?.title = L("TokenPanel 设置", "TokenPanel Settings")
+        if popover.isShown { popover.performClose(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+    /// A closed settings window goes away, so that it is not redrawn for nothing.
+    func windowWillClose(_ n: Notification) {
+        guard n.object as? NSWindow === settings else { return }
+        DispatchQueue.main.async { self.settings = nil }
     }
 
     private func dock() {
         NSApp.setActivationPolicy(store.dock ? .regular : .accessory)
-        // Leaving the Dock puts the app in the background; its window should stay in front.
-        if window?.isVisible == true { DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true); self.window?.makeKeyAndOrderFront(nil) } }
+        // Leaving the Dock puts the app in the background; the window in use should stay in front.
+        if let w = [settings, window].compactMap({ $0 }).first(where: \.isVisible) { DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil) } }
     }
 
     private func label() {

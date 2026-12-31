@@ -5,12 +5,18 @@ final class Store: ObservableObject {
     @Published var snap: Snapshot?
     @Published var quotas: [Agent: Quota] = [:]
     @Published var problems: [Agent: QuotaProblem] = [:]
-    /// Tools on this Mac; new ones show until they are switched off.
+    /// Tools on this Mac whose limits can be shown; new ones show until they are switched off.
     @Published var agents: [Agent] = []
+    /// Everything that was looked for, found or not.
+    @Published private(set) var findings: [Finding] = []
+    @Published var language: Language { didSet { UserDefaults.standard.set(language.rawValue, forKey: "language"); Speech.english = language.isEnglish(); spoke?() } }
+    /// The language has changed: menus and window titles need their new texts.
+    var spoke: (() -> Void)?
+    var openSettings: (() -> Void)?
     @Published var asking: Set<Agent> = []
-    @Published var hidden: Set<Agent> { didSet { UserDefaults.standard.set(hidden.map(\.rawValue).sorted(), forKey: "hiddenQuotas"); askQuotas() } }
-    @Published var error: String?
-    @Published var note: String?
+    @Published var hidden: Set<Agent> { didSet { UserDefaults.standard.set(hidden.map(\.rawValue).sorted(), forKey: "hiddenQuotas"); if onScreen?() == true { askQuotas() } } }
+    @Published var error: Words?
+    @Published var note: Words?
     @Published var busy = false
     @Published var now = Date()
     @Published var only: Tool?
@@ -26,7 +32,7 @@ final class Store: ObservableObject {
     var changed: (() -> Void)?
     /// Limits are asked for only while someone can see them.
     var onScreen: (() -> Bool)?
-    let asker = Asker()
+    private(set) var asker = Asker()
     let workbuddy = WorkBuddy()
     @Published var signingIn = false
     private var asked: [Agent: Date] = [:]
@@ -50,7 +56,9 @@ final class Store: ObservableObject {
         pie = d.bool(forKey: "pie")
         dock = d.object(forKey: "dock") as? Bool ?? true
         menuBar = d.string(forKey: "menuBar") ?? "tokens"
+        language = Language(rawValue: d.string(forKey: "language") ?? "") ?? .system
         hidden = Set((d.stringArray(forKey: "hiddenQuotas") ?? []).compactMap(Agent.init))
+        Speech.english = language.isEnglish()
     }
 
     func start() {
@@ -120,31 +128,38 @@ final class Store: ObservableObject {
         if busy { if !quiet { pace.hurry(); quietly = false }; return }
         tried = Date()
         defer { reschedule() }
-        guard let engine else { error = "App 里缺少统计程序，请重新打包。"; return }
+        guard let engine else { error = Words("App 里缺少统计程序，请重新打包。", "The counting program is missing from the app. Please build it again."); return }
         busy = true; quietly = quiet; note = nil
         let pace = Pace(quiet: quiet); self.pace = pace
         Task {
-            let result = await Task.detached(priority: .utility) { () -> Result<(Snapshot, TimeZone, String?), Error> in
+            let result = await Task.detached(priority: .utility) { () -> Result<(Snapshot, TimeZone, Words?), Error> in
                 Result {
                     // One price list can fail while the others arrive, so the figures are worked out again either way.
-                    var problem: String?
-                    if prices { do { try engine.refreshPrices() } catch { problem = error.localizedDescription } }
+                    var problem: Words?
+                    if prices { do { try engine.refreshPrices() } catch { problem = Words(error) } }
                     return (try engine.load(pace: pace), engine.zone, problem)
                 }
             }.value
             switch result {
             case .success(let (s, z, problem)):
                 zone = z; snap = s
-                error = problem.map { "价格表没有全部更新，已用现有的价格重新计算。" + $0 }
-                if prices && problem == nil { note = "价格表已更新" }
+                error = problem.map { Words("价格表没有全部更新，已用现有的价格重新计算。", "Not all prices were updated; the costs use the prices at hand. ") + $0 }
+                if prices && problem == nil { note = Words("价格表已更新", "Prices updated") }
             case .failure(let e):
-                error = e.localizedDescription   // The last good figures stay on screen.
+                error = Words(e)   // The last good figures stay on screen.
             }
             now = Date(); busy = false; quietly = false; changed?(); reschedule()
         }
     }
 
     var shownAgents: [Agent] { agents.filter { !hidden.contains($0) } }
+
+    /// Looks again for the tools on this Mac.
+    func look() {
+        asker.finder.folders = Finder.usualFolders()   // A new Node version brings a new folder.
+        findings = asker.finder.look()
+        agents = findings.filter(\.hasLimits).compactMap(\.kit.agent)
+    }
 
     /// Asks every shown tool whose answer is older than `after` seconds; each answer appears as it arrives.
     func askQuotas(after: Double = 300) {
@@ -154,7 +169,7 @@ final class Store: ObservableObject {
 
     private func askQuotas(_ speed: (TimeInterval?) -> Schedule.Speed) {
         guard engine != nil else { return }
-        agents = asker.found()
+        look()
         for a in shownAgents where !asking.contains(a) && !(a == .workbuddy && (signingIn || (!workbuddy.signedIn && problems[a] != nil))) {
             let s = speed(age(asked[a])), quiet = s == .quiet
             if s == .skip { continue }
