@@ -7,6 +7,12 @@ using System.Text.Json.Nodes;
 
 namespace TokenPanel;
 
+/// tokscale.exe needs Microsoft's C++ runtime, which most PCs have, but not all.
+public sealed class MissingRuntime() : SpokenException(new("这台电脑缺少微软的 VC++ 运行库，统计程序无法启动。安装后点刷新。", "The counting program needs Microsoft's Visual C++ runtime, which this PC lacks. Install it, then refresh."))
+{
+    public static readonly Uri Download = new("https://aka.ms/vc14/vc_redist.x64.exe");
+}
+
 /// Runs the bundled tokscale, always with `--offline`.
 public sealed class Engine(string binary, string? config = null, IReadOnlyList<string>? before = null)
 {
@@ -54,6 +60,7 @@ public sealed class Engine(string binary, string? config = null, IReadOnlyList<s
             if (!c.WaitForExit(TimeSpan.FromSeconds(seconds)) || !Task.WaitAll([said, errors], TimeSpan.FromSeconds(Math.Max(2, seconds - clock.Elapsed.TotalSeconds))))
                 throw new SpokenException(new($"统计超过 {(int)seconds} 秒没有完成，已停止。", $"The report was stopped: it took more than {(int)seconds} seconds."));
             if (c.ExitCode == 0) return said.Result;
+            if (c.ExitCode == unchecked((int)0xC0000135)) throw new MissingRuntime();
             var text = Encoding.UTF8.GetString(errors.Result).Trim();
             if (text.Length > 600) text = text[^600..];
             throw new SpokenException(new($"统计程序出错（{c.ExitCode}）：{text}", $"The counting program failed ({c.ExitCode}): {text}"));

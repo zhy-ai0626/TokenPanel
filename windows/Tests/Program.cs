@@ -15,7 +15,7 @@ static class Program
     {
         if (args is ["play", ..]) return Programs.Play(args[1..]);
         Console.OutputEncoding = System.Text.Encoding.UTF8;
-        foreach (var (name, part) in new (string, Action)[] { ("pure", Pure.Run), ("sign-in", SignIn.Run), ("programs", Programs.Run), ("real engine", RealEngine.Run), ("windows", () => { if (OperatingSystem.IsWindows()) OnWindows.Run(); }) })
+        foreach (var (name, part) in new (string, Action)[] { ("pure", Pure.Run), ("sign-in", SignIn.Run), ("programs", Programs.Run), ("npm", Programs.InsideNpm), ("real engine", RealEngine.Run), ("windows", () => { if (OperatingSystem.IsWindows()) OnWindows.Run(); }) })
         {
             int before = passed + failed; var clock = System.Diagnostics.Stopwatch.StartNew();
             try { part(); } catch (Exception e) { failed++; Console.WriteLine($"FAIL {name}: {e}"); }

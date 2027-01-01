@@ -7,21 +7,22 @@ namespace TokenPanel;
 // other programs create some of them. So a tool counts as installed when its program or its app is here, and only files
 // that the tool itself writes count as its records.
 
-/// One tool as it is installed, with everything that can show it. `Apps` are names in Windows' list of installed apps,
-/// `Packages` the beginnings of Store package names, `Records` are below the home folder. `Agent` tells where its limits
-/// come from; null when it has none that can be read.
+/// One tool as it is installed, with everything that can show it. `Apps` are names or keys in Windows' list of installed
+/// apps, `Packages` the beginnings of Store package names, `Records` are below the home folder. `Agent` tells where its
+/// limits come from; null when it has none that can be read.
 public sealed record Kit(Tool Tool, string? Command, string[] Apps, string[] Packages, string[] Records, Agent? Agent)
 {
     public static readonly Kit[] All =
     [
-        new(Tool.Claude, "claude", ["Claude"], ["Claude_"], [@".claude\projects", @".claude\history.jsonl"], TokenPanel.Agent.Claude),
+        new(Tool.Claude, "claude", ["Claude", "AnthropicClaude"], ["Claude_", "AnthropicPBC.Claude_"], [@".claude\projects", @".claude\history.jsonl"], TokenPanel.Agent.Claude),
+        // The ChatGPT app is the package OpenAI.Codex, and brings Codex along.
         new(Tool.Codex, "codex", ["Codex"], ["OpenAI.Codex_"], [@".codex\sessions", @".codex\history.jsonl"], TokenPanel.Agent.Codex),
-        new(Tool.Antigravity, "agy", ["Antigravity"], [], [@".gemini\antigravity-cli\conversations", @".gemini\antigravity\conversations"], TokenPanel.Agent.Antigravity),
+        new(Tool.Antigravity, "agy", ["Antigravity", "Antigravity IDE"], [], [@".gemini\antigravity-cli\conversations", @".gemini\antigravity\conversations", @".gemini\antigravity-ide\conversations"], TokenPanel.Agent.Antigravity),
         new(Tool.Copilot, "copilot", [], [], [@".copilot\session-state"], TokenPanel.Agent.Copilot),
-        new(Tool.ZCode, "zcode", ["ZCode"], [], [@".zcode\v2\logs", @".zcode\v2\tasks-index.sqlite"], TokenPanel.Agent.ZCode),
-        new(Tool.WorkBuddy, null, ["WorkBuddy"], [], [@".workbuddy-ai\app", @".workbuddy-ai\artifact-index", @".workbuddy\app"], TokenPanel.Agent.WorkBuddy),
+        new(Tool.ZCode, "zcode", ["ZCode", "Z Code", "268ce9e6-a30b-5890-ad18-d4b3ebba5377"], [], [@".zcode\v2\logs", @".zcode\cli\db\db.sqlite", @".zcode\projects"], TokenPanel.Agent.ZCode),
+        new(Tool.WorkBuddy, null, ["WorkBuddy AI", "WorkBuddy", "C02C88CB-5DAE-4330-AEC1-572CFD048A59", "BFD312E9-1019-4F57-9F44-F86246833B50"], [], [@".workbuddy-ai\projects", @".workbuddy-ai\app", @".workbuddy\projects"], TokenPanel.Agent.WorkBuddy),
         new(Tool.CodeBuddy, "codebuddy", [], [], [@".codebuddy\projects", @".codebuddy\history.jsonl"], null),
-        new(Tool.OpenCode, "opencode", ["OpenCode"], [], [@".local\share\opencode\opencode.db"], null),
+        new(Tool.OpenCode, "opencode", ["OpenCode", "ai.opencode.desktop"], [], [@".local\share\opencode\opencode.db", @".local\share\opencode\storage\message"], null),
         new(Tool.Dsh, null, ["DeepSeek Harness"], [], [@".dsh\sessions", @".dsh\profiles"], null)
     ];
     public static Kit Of(Agent a) => All.First(k => k.Agent == a);
@@ -71,18 +72,33 @@ public sealed class Finder
         };
     }
 
+    /// PATH first, then where the installers and package managers put programs.
     public static List<string> UsualFolders(string home, string local, string roaming, string programs, IEnumerable<string?> paths)
     {
-        IEnumerable<string> all =
+        static string? Set(string name, string folder) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? Path.Combine(v, folder) : null;
+        IEnumerable<string?> all =
         [
             .. paths.SelectMany(p => (p ?? "").Split(Path.PathSeparator)).Select(p => Environment.ExpandEnvironmentVariables(p.Trim().Trim('"'))),
-            Path.Combine(home, ".local", "bin"), Path.Combine(roaming, "npm"), Path.Combine(local, "Microsoft", "WinGet", "Links"), Path.Combine(programs, "nodejs"),
-            Path.Combine(home, "scoop", "shims"), Path.Combine(home, ".bun", "bin"), Path.Combine(home, ".opencode", "bin"), Path.Combine(local, "pnpm"),
-            Path.Combine(local, "Volta", "bin"), Path.Combine(home, ".volta", "bin")
+            Path.Combine(home, ".local", "bin"), Path.Combine(local, "Programs", "OpenAI", "Codex", "bin"), Path.Combine(local, "agy", "bin"), Path.Combine(local, "codebuddy", "bin"),
+            Path.Combine(roaming, "npm"), Path.Combine(programs, "nodejs"), Path.Combine(local, "Microsoft", "WinGet", "Links"), Path.Combine(programs, "WinGet", "Links"),
+            Set("SCOOP", "shims"), Path.Combine(home, "scoop", "shims"), Set("ChocolateyInstall", "bin"),
+            Path.Combine(home, ".bun", "bin"), Path.Combine(home, ".opencode", "bin"), Path.Combine(local, "pnpm"), Path.Combine(local, "Volta", "bin"), Path.Combine(home, ".volta", "bin"),
+            // Where winget may not make links, the program stays in its package's folder.
+            .. Below(Path.Combine(local, "Microsoft", "WinGet", "Packages")), .. Below(Path.Combine(programs, "WinGet", "Packages")),
+            // The ChatGPT app keeps a copy of Codex here, one folder for each version.
+            .. Below(Path.Combine(local, "OpenAI", "Codex", "bin"))
         ];
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
-        // A relative folder would depend on where this app runs.
-        return [.. all.Where(Path.IsPathFullyQualified).Select(Path.TrimEndingDirectorySeparator).Where(seen.Add)];
+        // A relative folder would depend on where this app runs. What lies in WindowsApps opens desktop apps.
+        return [.. all.OfType<string>().Where(Path.IsPathFullyQualified).Select(Path.TrimEndingDirectorySeparator)
+            .Where(f => !Path.GetFileName(f).Equals("WindowsApps", StringComparison.OrdinalIgnoreCase)).Where(seen.Add)];
+    }
+
+    /// The folders in `folder`, newest first.
+    private static IEnumerable<string> Below(string folder)
+    {
+        try { return new DirectoryInfo(folder).GetDirectories().Where(d => !d.Name.StartsWith('.')).OrderByDescending(d => d.LastWriteTimeUtc).Select(d => d.FullName).ToList(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     [SupportedOSPlatform("windows")]
@@ -98,11 +114,12 @@ public sealed class Finder
                     Registry(() =>
                     {
                         using var k = all!.OpenSubKey(name);
-                        if (k?.GetValue("DisplayName") is not string title) return;
+                        if (k?.GetValue("DisplayName") is not string title) return;   // Updates and parts have no name.
                         var folder = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"');
                         if (string.IsNullOrEmpty(folder) && k.GetValue("DisplayIcon") is string icon) folder = Path.GetDirectoryName(icon.Split(',')[0].Trim('"'));
                         // An entry may outlive its app.
-                        if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) found.TryAdd(title, folder);
+                        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
+                        found.TryAdd(title, folder); found.TryAdd(name.Trim('{', '}'), folder);
                     });
             });
         return found;
@@ -124,13 +141,33 @@ public sealed class Finder
     private static void Registry(Action read) { try { read(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException) { } }
 
     /// The program of that name as Windows would start it. Only kinds that can be started directly count.
-    public string? Program(string name)
+    public string? Program(string name) => OperatingSystem.IsWindows()
+        ? Folders.Select(f => WindowsProgram(f, name)).FirstOrDefault(p => p != null)
+        : Folders.Select(f => Path.Combine(f, name)).FirstOrDefault(File.Exists);
+
+    internal static string? WindowsProgram(string folder, string name)
     {
-        string[] kinds = OperatingSystem.IsWindows() ? [".exe", ".cmd", ".bat"] : [""];
-        foreach (var folder in Folders)
-            foreach (var kind in kinds)
-                if (Path.Combine(folder, name + kind) is var f && File.Exists(f)) return f;
-        return null;
+        if (Path.Combine(folder, name + ".exe") is var exe && Runs(exe)) return exe;
+        if (Path.Combine(folder, name + ".cmd") is var cmd && !File.Exists(cmd)) return null;
+        // npm's batch file starts Node, which starts the real program. Starting that one directly saves both, and cmd.exe's own rules for arguments.
+        string modules = Path.Combine(folder, "node_modules");
+        string[] inside = name switch
+        {
+            "claude" => ["@anthropic-ai/claude-code/bin/claude.exe", "@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", "@anthropic-ai/claude-code-win32-x64/claude.exe"],
+            "codex" => [.. new[] { "@openai/codex/node_modules/@openai/codex-win32-x64", "@openai/codex-win32-x64", "@openai/codex" }.Select(p => p + "/vendor/x86_64-pc-windows-msvc/bin/codex.exe")],
+            "copilot" => ["@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe", "@github/copilot-win32-x64/copilot.exe"],
+            _ => []
+        };
+        return inside.Select(p => Path.Combine(modules, p.Replace('/', Path.DirectorySeparatorChar))).FirstOrDefault(Runs) ?? cmd;
+    }
+
+    /// Some npm packages put a text file named .exe in place until their set-up step has run, which npm may skip.
+    private static bool Runs(string file)
+    {
+        try { using var f = File.OpenRead(file); return f.ReadByte() == 'M' && f.ReadByte() == 'Z'; }
+        // A link of the Store cannot be opened, but it can be started.
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
     }
 
     /// "Claude" also matches "Claude 1.2.3" and "Claude (User)", but not "Claude Code Helper".

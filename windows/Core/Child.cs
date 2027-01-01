@@ -120,11 +120,17 @@ public sealed class Scratch : IDisposable
     public void Dispose() => Remove(Path);
 
     /// Deletes links, never what they point to. A virus scanner may hold a new file for a moment.
-    private static void Remove(string folder)
+    internal static void Remove(string folder)
     {
         for (var i = 0; i < 5; i++)
         {
-            try { Directory.Delete(folder, true); return; }
+            try
+            {
+                // The links go first, one by one: .NET takes a junction for a mounted drive and complains after removing it.
+                foreach (var d in new DirectoryInfo(folder).GetDirectories()) if (d.Attributes.HasFlag(FileAttributes.ReparsePoint)) d.Delete(false);
+                Directory.Delete(folder, true);
+                return;
+            }
             catch (DirectoryNotFoundException) { return; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
         }

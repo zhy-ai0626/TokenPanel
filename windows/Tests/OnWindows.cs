@@ -18,7 +18,9 @@ static class OnWindows
         Native.Junction(link, real);
         Check(File.ReadAllText(Path.Combine(link, "sub", "a")) == "1" && new DirectoryInfo(link).LinkTarget?.TrimEnd('\\') == real, "a junction leads to the folder: " + new DirectoryInfo(link).LinkTarget);
         File.WriteAllText(Path.Combine(link, "b"), "2");
-        Directory.Delete(Path.GetDirectoryName(link)!, true);
+        var clock = Stopwatch.StartNew();
+        Scratch.Remove(Path.GetDirectoryName(link)!);
+        Check(clock.ElapsedMilliseconds < 100, "the folder goes at the first try");
         Check(File.ReadAllText(Path.Combine(real, "b")) == "2" && File.Exists(Path.Combine(real, "sub", "a")), "deleting the link keeps the files");
         Check(!Directory.Exists(link), "and the link is gone");
         Check(Native.HardLink(Path.Combine(box, "c"), Path.Combine(real, "b")) && File.ReadAllText(Path.Combine(box, "c")) == "2", "hard links");

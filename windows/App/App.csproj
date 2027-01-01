@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>TokenPanel</AssemblyName>
+    <RootNamespace>TokenPanel</RootNamespace>
+    <ApplicationIcon>TokenPanel.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>TokenPanel.Start</StartupObject>
+    <AssemblyTitle>TokenPanel</AssemblyTitle>
+    <!-- WPF0001: the Windows 11 look is still marked as new. -->
+    <!-- WFO0003: this is a WPF app, which reads the scaling from its manifest. -->
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="TokenPanel.Speech" Static="true" />
+    <Using Include="System.Net.Http" />
+    <ProjectReference Include="../Core/Core.csproj" />
+    <Resource Include="TokenPanel.ico" />
+  </ItemGroup>
+</Project>

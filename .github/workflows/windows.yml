@@ -17,3 +17,18 @@ jobs:
       - name: Test and build
         shell: powershell
         run: windows\build.ps1
+      - name: Start it
+        shell: powershell
+        run: windows\try.ps1
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selfcheck
+          path: windows/dist/selfcheck
+          if-no-files-found: ignore
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: TokenPanel-windows-x64
+          path: windows/dist/TokenPanel

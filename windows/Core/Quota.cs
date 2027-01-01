@@ -245,6 +245,7 @@ public static class QuotaReading
                 if (q.Flag("isUnlimitedEntitlement") == true || q.Number("entitlementRequests") is not (> 0 and var total) || q.Number("usedRequests") is not { } used) continue;
                 var part = q.Number("remainingPercentage") is { } rest ? 1 - rest / 100 : used / total;
                 var resets = q.Date("resetDate");
+                if (resets is { } r && Math.Abs((r - now).TotalMinutes) < 10) resets = null;   // Some versions give the time of the question.
                 return new Quota([new(q.Flag("tokenBasedBilling") == true ? LimitKind.MonthlyCredits : LimitKind.MonthlyRequests, Share(part), Left: Math.Max(0, total - used),
                     Resets: resets, Length: resets is { } d ? d - d.ToUniversalTime().AddMonths(-1) : null)], null, now);
             }

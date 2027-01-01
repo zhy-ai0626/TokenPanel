@@ -164,6 +164,7 @@ static class Pure
         copilot = QuotaReading.Copilot(B(cp), nowUtc)!.Value.Quota!;
         Check(copilot.Limits.Count == 1 && copilot.Limits[0].Left == 110 && Math.Abs(copilot.Limits[0].Used - 0.45) < 1e-9, "Copilot's allowance");
         Check(QuotaReading.Copilot(B(Framed(Fixtures.CopilotUsedUp)), nowUtc)?.Quota?.Limits[0].Used == 1, "a used-up allowance is not 'no limit'");
+        Check(QuotaReading.Copilot(B(cp), copilot.Limits[0].Resets!.Value.AddSeconds(-2))?.Quota?.Limits[0].Resets == null, "Copilot's reset 'now' is no reset");
         Check(QuotaReading.Copilot(B(cp[..^5]), nowUtc) == null && QuotaReading.Copilot(B(""), nowUtc) == null, "a cut message waits for the rest");
         Check(new[] { 0, 0.001, 0.5, 0.996, 1 }.Select(Format.Percent).SequenceEqual(["0%", "<1%", "50%", "99%", "100%"]), "percentages");
 

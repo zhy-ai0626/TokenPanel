@@ -58,6 +58,10 @@ internal static partial class Native
         return all;
     }
 
+    [LibraryImport("kernel32.dll")] private static partial uint SetErrorMode(uint mode);
+    /// A program that cannot start must not put a message box on the screen; the programs started here take this over.
+    public static void NoErrorBoxes() => SetErrorMode(0x8003);
+
     // Energy. EcoQoS keeps a program on the efficient cores and at low clock rates.
 
     [StructLayout(LayoutKind.Sequential)] private struct Throttling { public uint Version, Mask, State; }

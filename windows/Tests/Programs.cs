@@ -192,20 +192,39 @@ static class Programs
         Check(Look(Agent.ZCode, apps: App("ZCode 3.1.0")).HasLimits, "ZCode's app is enough: its log has the balance");
         Check(Look(Agent.Claude, apps: App("Claude")) is { NeedsProgram: true, HasLimits: false }, "Claude's app alone cannot be asked");
         Check(!Look(Agent.Claude, apps: App("Claude Code Helper")).Installed && !Look(Agent.Claude, apps: App("Claudette")).Installed && Look(Agent.Claude, apps: App("Claude (User)")).Installed, "another app with a similar name is not it");
+        Check(Look(Agent.WorkBuddy, apps: App("WorkBuddy AI 5.6.1")).Installed && Look(Agent.ZCode, apps: App("268CE9E6-A30B-5890-AD18-D4B3EBBA5377")).Installed, "by the installer's key as well");
         Check(Look(Agent.Claude, packages: App("Claude_1.2.3.0_x64__pzs8sxrjxfjjc")).Installed, "an app from a package");
         Check(Look(Agent.Claude, folders: [Install("claude", "empty")]).Proofs.Select(p => p.Name).SequenceEqual(["命令行"]), "what it was found by");
         Check(new Finder { Home = house, Folders = [Path.GetDirectoryName(house)!] }.Program("house") == null, "a folder is no program");
         Check(Kit.All.Select(k => k.Tool).Distinct().Count() == Kit.All.Length && Kit.All.Where(k => k.Agent != null).Select(k => k.Agent!.Value).Order().SequenceEqual(Agents.All), "every tool is listed once, and every limit has its tool");
         string abs = Path.Combine(house, "bin");
-        var usual = Finder.UsualFolders(house, house, house, house, [abs + Path.PathSeparator + "relative" + Path.PathSeparator + "\"" + abs + Path.DirectorySeparatorChar + "\"", null, abs.ToUpperInvariant()]);
-        Check(usual[0] == abs && usual.Count(f => f.Equals(abs, StringComparison.OrdinalIgnoreCase)) == 1 && !usual.Contains("relative"), "PATH first, each folder once, none that is relative");
+        var usual = Finder.UsualFolders(house, house, house, house, [abs + Path.PathSeparator + "relative" + Path.PathSeparator + "\"" + abs + Path.DirectorySeparatorChar + "\"", null, abs.ToUpperInvariant(), Path.Combine(house, "WindowsApps")]);
+        Check(usual[0] == abs && usual.Count(f => f.Equals(abs, StringComparison.OrdinalIgnoreCase)) == 1 && !usual.Contains("relative") && !usual.Any(f => f.EndsWith("WindowsApps")), "PATH first, each folder once, none that is relative");
         if (!OperatingSystem.IsWindows()) return;
         var folder = New("bin"); File.WriteAllText(Path.Combine(folder, "codex"), "#!/bin/sh"); File.WriteAllText(Path.Combine(folder, "codex.ps1"), "");
         Check(new Finder { Folders = [folder] }.Program("codex") == null, "the scripts for other shells do not count");
         File.WriteAllText(Path.Combine(folder, "codex.cmd"), ""); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.cmd"), "npm's batch file does");
-        File.WriteAllText(Path.Combine(folder, "codex.exe"), ""); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.exe"), "a real program comes first");
+        File.WriteAllText(Path.Combine(folder, "codex.exe"), "echo not installed"); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.cmd"), "a text file named .exe is no program");
+        File.WriteAllText(Path.Combine(folder, "codex.exe"), "MZ"); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.exe"), "a real program comes first");
         Check(Finder.Here() is { Folders.Count: > 5, Apps.Count: > 0 }, "this PC can be searched");
     }
+
+    /// Works on the Mac too, as it only looks at files.
+    public static void InsideNpm()
+    {
+        var npm = Directory.CreateTempSubdirectory("tp-npm").FullName;
+        string Put(string path, string text) { var f = Path.Combine([npm, .. path.Split('/')]); Directory.CreateDirectory(Path.GetDirectoryName(f)!); File.WriteAllText(f, text); return f; }
+        Check(Finder.WindowsProgram(npm, "claude") == null, "nothing there");
+        var cmd = Put("claude.cmd", "");
+        Put("node_modules/@anthropic-ai/claude-code/bin/claude.exe", "#!/bin/sh");
+        Check(Finder.WindowsProgram(npm, "claude") == cmd, "only the batch file works");
+        var real = Put("node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", "MZ");
+        Check(Finder.WindowsProgram(npm, "claude") == real, "the real program inside the package");
+        var codex = Put("node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe", "MZ"); Put("codex.cmd", "");
+        Check(Finder.WindowsProgram(npm, "codex") == codex, "the same for Codex");
+        Directory.Delete(npm, true);
+    }
+
 }
 
 /// The real tokscale on made-up records, when the variable TOKENPANEL_ENGINE names it.

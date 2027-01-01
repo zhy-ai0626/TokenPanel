@@ -41,6 +41,14 @@ if (Test-Path App\App.csproj) {
     New-Item -ItemType Directory -Force "$out\engine" | Out-Null
     Copy-Item $engine "$out\engine\"
     Copy-Item ..\THIRD_PARTY.txt $out
+    if (-not $SkipTests) {
+        # Opens the finished app's windows with made-up figures. Pictures and results go to windows\dist\selfcheck.
+        $check = Start-Process "$out\TokenPanel.exe" -ArgumentList '--selfcheck', 'dist\selfcheck' -PassThru
+        $null = $check.Handle   # Without it the exit code is lost.
+        if (-not $check.WaitForExit(240000)) { $check.Kill(); throw 'The self-check did not end.' }
+        if (Test-Path dist\selfcheck\selfcheck.txt) { Get-Content dist\selfcheck\selfcheck.txt | Select-String -NotMatch '^ok' }
+        if ($check.ExitCode -ne 0) { throw "The self-check failed ($($check.ExitCode))" }
+    }
     Compress-Archive $out dist\TokenPanel-windows-x64.zip
     Get-Item dist\TokenPanel-windows-x64.zip | ForEach-Object { Write-Host ("Built {0} ({1:N1} MB)" -f $_.FullName, ($_.Length / 1MB)) }
 }
