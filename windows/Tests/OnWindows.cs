@@ -38,7 +38,8 @@ static class OnWindows
         using (var c = new Child(Environment.ProcessPath!, ["play", "stuck", folder], folder, [], new Pace()))
         {
             using var p = Process.GetProcessById(c.Id);
-            Check(!Native.IsSlow(p) && p.PriorityClass == ProcessPriorityClass.Normal, "other work runs at full speed");
+            using var me = Process.GetCurrentProcess();   // GitHub's PC itself may run at a lower priority, which is passed on.
+            Check(!Native.IsSlow(p) && p.PriorityClass == (me.PriorityClass is ProcessPriorityClass.Idle or ProcessPriorityClass.BelowNormal ? me.PriorityClass : ProcessPriorityClass.Normal), $"other work runs at full speed: {p.PriorityClass}, this is {me.PriorityClass}, slow {Native.IsSlow(p)}");
         }
         Directory.Delete(box, true);
     }

@@ -6,7 +6,17 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - shell: powershell
+        run: windows\build.ps1 -Only tests
+  app:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -14,9 +24,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Test and build
+      - name: Build and self-check
         shell: powershell
-        run: windows\build.ps1
+        run: windows\build.ps1 -Only app
       - name: Start it
         shell: powershell
         run: windows\try.ps1
