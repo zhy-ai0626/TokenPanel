@@ -32,6 +32,7 @@ public sealed class PanelPage : ContentControl
             all.Children.Add(x);
         }
         Content = all;
+        main.VerticalAlignment = VerticalAlignment.Top;   // Its own height, not the window's.
         main.SizeChanged += (_, _) => Resized?.Invoke();
         IsVisibleChanged += (_, _) => { if (IsVisible && stale) Draw(); };
         store.Changed += () => { stale = true; if (IsVisible) Draw(); };
