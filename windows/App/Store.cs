@@ -25,6 +25,7 @@ public sealed class Store
     public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
     public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Local;
     public string ZoneName { get; private set; } = TimeZoneInfo.Local.Id;
+    public string SettingsPlace => engine?.SettingsPlace ?? @"%APPDATA%\tokscale\settings.json";
     public Options Options { get; }
     public WorkBuddy WorkBuddy { get; }
 
@@ -39,6 +40,9 @@ public sealed class Store
     /// A panel is open but may be covered, so it is worth looking again in a minute.
     public Func<bool> Open = () => false;
     public Func<bool> LowPower = () => false;
+
+    /// The language of Windows itself, not of its date and number formats.
+    public static readonly string SystemLanguage = System.Globalization.CultureInfo.CurrentUICulture.Name;
 
     private readonly Engine? engine;
     private readonly Func<Finder> look;
@@ -55,7 +59,7 @@ public sealed class Store
     {
         this.engine = engine; Options = options; WorkBuddy = workbuddy; this.look = look ?? Finder.Here;
         asker = new(new Finder());
-        English = options.Language.IsEnglish(System.Globalization.CultureInfo.InstalledUICulture.Name);
+        English = options.Language.IsEnglish(SystemLanguage);
         timer.Tick += (_, _) => Tick();
         if (engine != null) { Zone = engine.Zone; ZoneName = engine.ZoneName; }
     }
@@ -71,7 +75,7 @@ public sealed class Store
     public Language Language
     {
         get => Options.Language;
-        set { Options.Language = value; Options.Save(); English = value.IsEnglish(System.Globalization.CultureInfo.InstalledUICulture.Name); Spoke?.Invoke(); Figure?.Invoke(); Raise(); }
+        set { Options.Language = value; Options.Save(); English = value.IsEnglish(SystemLanguage); Spoke?.Invoke(); Figure?.Invoke(); Raise(); }
     }
     public void Show(Agent a, bool show)
     {
@@ -200,30 +204,41 @@ public sealed class Store
 
     // Limits
 
-    /// Looks again for the tools on this PC.
-    public void Look()
+    private Task? looking;
+    /// Looks again for the tools on this PC. Not on the main thread: a folder in PATH may be on a network that does not answer.
+    private Task Look() => looking is { IsCompleted: false } ? looking : looking = LookNow();
+    private async Task LookNow()
     {
-        var f = look();
-        asker = new(f);
-        Findings = f.Look();
-        Agents = [.. Findings.Where(x => x.HasLimits).Select(x => x.Kit.Agent!.Value)];
+        try
+        {
+            var (f, found) = await Task.Run(() => { var f = look(); return (f, f.Look()); });
+            asker = new(f);
+            Findings = found;
+            Agents = [.. found.Where(x => x.HasLimits).Select(x => x.Kit.Agent!.Value)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }   // What was found before stays.
     }
+    public async void LookAgain() { await Look(); Raise(); }
 
     /// Asks every shown tool whose answer is older than `after`; each answer appears as it arrives.
     public void AskQuotas(double after = 300)
     {
         foreach (var a in asking) paces[a].Hurry();
-        AskQuotas(age => (age ?? TimeSpan.MaxValue).TotalSeconds >= after ? Schedule.Speed.Full : Schedule.Speed.Skip);
+        AskQuotas(age => (age ?? TimeSpan.MaxValue).TotalSeconds >= after ? Schedule.Speed.Full : Schedule.Speed.Skip, look: true);
     }
 
-    private void AskQuotas(Func<TimeSpan?, Schedule.Speed> speed)
+    /// A tick looks for new tools only when some limit is due anyway.
+    private async void AskQuotas(Func<TimeSpan?, Schedule.Speed> speed, bool look = false)
     {
         if (engine == null) return;
-        Look();
+        bool Waits(Agent a) => asking.Contains(a) || (a == Agent.WorkBuddy && (SigningIn || (!WorkBuddy.SignedIn && Problems.ContainsKey(a))));
+        Schedule.Speed Due(Agent a) => Waits(a) ? Schedule.Speed.Skip : speed(asked.TryGetValue(a, out var at) ? Age(at) : null);
+        if (!look && ShownAgents.All(a => Due(a) == Schedule.Speed.Skip)) return;
+        await Look();
+        Raise();
         foreach (var a in ShownAgents.ToList())
         {
-            if (asking.Contains(a) || (a == Agent.WorkBuddy && (SigningIn || (!WorkBuddy.SignedIn && Problems.ContainsKey(a))))) continue;
-            var s = speed(asked.TryGetValue(a, out var at) ? Age(at) : null);
+            var s = Due(a);
             if (s != Schedule.Speed.Skip) Ask(a, new Pace(s == Schedule.Speed.Quiet));
         }
     }

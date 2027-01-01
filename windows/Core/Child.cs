@@ -153,3 +153,9 @@ public sealed class Scratch : IDisposable
     }
     private static bool Runs(int id) { try { using var p = Process.GetProcessById(id); return !p.HasExited; } catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { return false; } }
 }
+
+/// A clock that stands still while the PC sleeps. Only differences count.
+public static class Awake
+{
+    public static TimeSpan Now => OperatingSystem.IsWindows() ? Native.AwakeTime() : Stopwatch.GetElapsedTime(0);
+}

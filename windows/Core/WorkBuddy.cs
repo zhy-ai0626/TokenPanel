@@ -171,7 +171,7 @@ public sealed class WorkBuddy
                 if (p.User != null) r.Headers.TryAddWithoutValidation("X-User-Id", p.User);
             }
             foreach (var (k, v) in more) r.Headers.TryAddWithoutValidation(k, v);
-            using var a = await web.SendAsync(r);
+            using var a = await Task.Run(() => web.SendAsync(r));
             return new((int)a.StatusCode, await a.Content.ReadAsByteArrayAsync());
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException) { return new(0, []); }

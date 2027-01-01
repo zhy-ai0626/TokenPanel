@@ -12,7 +12,7 @@ public sealed class PanelPage : ContentControl
     private readonly Store store;
     private readonly ContentControl header = Place(), main = Place(), footer = Place();
     private readonly Grid all = new();
-    private bool stale = true, allModels, toolCost, modelCost;
+    private bool stale = true, allModels, toolCost, modelCost, menuOpen;
     public event Action? OpenSettings, Quit;
     /// The height of the contents has changed.
     public event Action? Resized;
@@ -45,7 +45,7 @@ public sealed class PanelPage : ContentControl
     {
         stale = false;
         all.Background = Paint.Back;
-        Replace(header, Header()); Replace(main, Main()); Replace(footer, Footer());
+        if (!menuOpen) Replace(header, Header()); Replace(main, Main()); Replace(footer, Footer());
     }
 
     private Grid Under(UIElement x, bool below)
@@ -67,7 +67,8 @@ public sealed class PanelPage : ContentControl
             m.Items.Add(Item(L("设置…", "Settings…"), () => OpenSettings?.Invoke()));
             m.Items.Add(new Separator());
             m.Items.Add(Item(L("退出 TokenPanel", "Quit TokenPanel"), () => Quit?.Invoke()));
-            m.IsOpen = true;
+            m.Closed += (_, _) => { menuOpen = false; stale = true; if (IsVisible) Draw(); };
+            m.IsOpen = menuOpen = true;
         }).Tip(L("设置", "Settings"));
         gear.Padding = new(6);
         var row = Row(6, (T(L("Token 用量", "Token usage"), 15, bold: true), -1), (store.Busy ? Spinner() : null, 0), (refresh, 0), (gear, 0));

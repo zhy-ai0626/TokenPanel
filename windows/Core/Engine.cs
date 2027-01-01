@@ -17,9 +17,11 @@ public sealed class MissingRuntime() : SpokenException(new("这台电脑缺少�
 public sealed class Engine(string binary, string? config = null, IReadOnlyList<string>? before = null, string? home = null)
 {
     /// Where tokscale keeps its settings, prices and cache.
-    private readonly string config = config ?? (OperatingSystem.IsWindows()
+    private readonly string config = config ?? (Environment.GetEnvironmentVariable("TOKSCALE_CONFIG_DIR") is { Length: > 0 } own && Path.IsPathFullyQualified(own) ? own : OperatingSystem.IsWindows()
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "tokscale")
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "tokscale"));
+    /// The same, as the user would look for it.
+    public string SettingsPlace => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } a && OperatingSystem.IsWindows() && Settings.StartsWith(a, StringComparison.OrdinalIgnoreCase) ? "%APPDATA%" + Settings[a.Length..] : Settings;
     private string Settings => Path.Combine(config, "settings.json");
 
     public static Engine? Bundled()
@@ -58,8 +60,8 @@ public sealed class Engine(string binary, string? config = null, IReadOnlyList<s
             c.Input.Dispose();
             Task<byte[]> said = ReadAll(c.Output, int.MaxValue), errors = ReadAll(c.Errors, 4000);
             var seconds = Math.Max(1, time.TotalSeconds);
-            var clock = Stopwatch.StartNew();
-            if (!c.WaitForExit(TimeSpan.FromSeconds(seconds)) || !Task.WaitAll([said, errors], TimeSpan.FromSeconds(Math.Max(2, seconds - clock.Elapsed.TotalSeconds))))
+            var clock = Awake.Now;
+            if (!c.WaitForExit(TimeSpan.FromSeconds(seconds)) || !Task.WaitAll([said, errors], TimeSpan.FromSeconds(Math.Max(2, seconds - (Awake.Now - clock).TotalSeconds))))
                 throw new SpokenException(new($"统计超过 {(int)seconds} 秒没有完成，已停止。", $"The report was stopped: it took more than {(int)seconds} seconds."));
             if (c.ExitCode == 0) return said.Result;
             if (c.ExitCode == unchecked((int)0xC0000135)) throw new MissingRuntime();
@@ -93,9 +95,9 @@ public sealed class Engine(string binary, string? config = null, IReadOnlyList<s
     {
         pace ??= new();
         var now = at ?? DateTimeOffset.UtcNow;
-        var clock = Stopwatch.StartNew();
+        var clock = Awake.Now;
         var all = TimeSpan.FromSeconds(pace.Quiet ? 300 : limit);
-        TimeSpan Left() => all - clock.Elapsed;
+        TimeSpan Left() => all - (Awake.Now - clock);   // A PC that sleeps in between uses up nothing.
 
         // The first run writes the time zone into tokscale's settings, so the zone is read after it.
         var graph = Daily([], config, Left(), pace);

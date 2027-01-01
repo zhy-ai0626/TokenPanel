@@ -25,7 +25,7 @@ public static partial class SelfCheck
         app.DispatcherUnhandledException += (_, e) => { Check(false, "an error: " + e.Exception); e.Handled = true; };
         app.Startup += async (_, _) =>
         {
-            try { await Pictures(app, folder); await Live(app, folder); }
+            try { await Pictures(app, folder); await Steady(); await Live(app, folder); }
             catch (Exception e) { Check(false, "stopped: " + e); }
             log.AppendLine($"{passed} passed, {failed} failed");
             File.WriteAllText(Path.Combine(folder, "selfcheck.txt"), log.ToString());
@@ -184,7 +184,48 @@ public static partial class SelfCheck
         }
         sheet.Save(Path.Combine(folder, "tray.png"));
         Check(Tray.Short(new() { Input = 72_008_109 }, TrayFigure.Tokens) == "72M" && Tray.Short(new() { Input = 999_960 }, TrayFigure.Tokens) == "1M" && Tray.Short(new() { Input = 1_540_000_000 }, TrayFigure.Tokens) == "1.5B" && Tray.Short(new() { Cost = 54.52 }, TrayFigure.Cost) == "$55" && Tray.Short(new(), TrayFigure.Tokens) == "0" && Tray.Short(new() { Cost = 1234 }, TrayFigure.Cost) == "$1K" && Tray.Short(new() { Input = 4_700_000 }, TrayFigure.Tokens, true) == "5M", "the tray's short figures");
+        Check(Tray.Short(new() { Input = 5_000_000, Unpriced = 5_000_000 }, TrayFigure.Cost) == "$?" && Tray.Short(new() { Cost = 12.3, Unpriced = 5 }, TrayFigure.Cost) == "$12+" && Tray.Short(new(), TrayFigure.Cost) == "$0", "the tray says when a price is missing");
         foreach (var en in new[] { false, true }) { English = en; Check(Tray.Hover(new() { Input = 999_999_999_999, Cost = 9_999_999.99, Unpriced = 5 }).Length <= 127, "the tray's text is short enough"); }
+    }
+
+    // What the user is doing survives a redraw
+
+    private static IEnumerable<T> Under<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var c = VisualTreeHelper.GetChild(root, i);
+            if (c is T t) yield return t;
+            foreach (var deeper in Under<T>(c)) yield return deeper;
+        }
+    }
+
+    private static async Task Steady()
+    {
+        static Window Show(ContentControl page) { var w = new Window { Width = 540, Height = 420, Left = 20, Top = 20, Content = page, ShowInTaskbar = false }; w.Show(); w.Activate(); return w; }
+        foreach (var (name, make, id) in new (string, Func<Store, ContentControl>, string)[] { ("the panel", s => new PanelPage(s), "span.Week"), ("the settings", s => new SettingsPage(s, SettingsPage.Part.Tools), "look") })
+        {
+            var s = Demo(Language.Zh); var w = Show(make(s)); await Pause(400);
+            var scroll = Under<ScrollViewer>(w).First(v => v.ScrollableHeight > 50);
+            var button = Find(w, id); Check(button?.Focus() == true && button.IsKeyboardFocused, $"{name}: a button has the focus");
+            scroll.ScrollToVerticalOffset(scroll.ScrollableHeight); await Pause(150); var at = scroll.VerticalOffset;
+            s.Raise(); await Pause(250);
+            var now = Under<ScrollViewer>(w).First(v => v.ScrollableHeight > 50);
+            Check(at > 50 && Math.Abs(now.VerticalOffset - at) < 1, $"{name}: a redraw leaves the place: {at:F0} to {now.VerticalOffset:F0}");
+            Check(Find(w, id) is { IsKeyboardFocused: true } b && b != button, $"{name}: and the focus");
+            w.Close();
+        }
+        {
+            var s = Demo(Language.Zh); var w = Show(new SettingsPage(s)); await Pause(400);
+            var list = (ComboBox)Find(w, "language")!; list.IsDropDownOpen = true; await Pause(300);
+            s.Raise(); await Pause(250);
+            Check(list.IsDropDownOpen && Find(w, "language") == list, "a redraw leaves an open list open");
+            list.IsDropDownOpen = false; await Pause(400);
+            Check(Find(w, "language") is { } later && later != list, "and is made up for when it closes");
+            w.Close();
+        }
+        bool? lit = null; using var d = Desktop.WatchDisplay(x => lit = x);
+        Check(await Until(() => lit != null, 5) && lit == true, "Windows says whether the display is on");
     }
 
     // The real thing
@@ -246,11 +287,14 @@ public static partial class SelfCheck
             host.Toggle(); await Pause(200); Check(!c.IsVisible, "another click closes it");
             await Pause(300); host.Toggle(); await Pause(300); Check(c.IsVisible, "and opens it again");
 
+            host.Press(); c.Hide(); await Pause(700); host.Click(); Check(!c.IsVisible, "a slow click closes it too");
+
             host.ShowSettings(); await Pause(600);
             Check(host.Settings is { IsVisible: true } && !c.IsVisible, "the settings open, the panel goes");
             Desk(folder, "desktop-settings");
             host.Settings!.Close(); await Pause(200); Check(host.Settings == null, "the settings close");
-            host.ShowSettings(); await Pause(200); Check(host.Settings is { IsVisible: true }, "and open again"); host.Settings!.Close();
+            host.ShowSettings(); await Pause(200); Check(host.Settings is { IsVisible: true }, "and open again");
+            host.Settings!.WindowState = WindowState.Minimized; await Pause(300); host.ShowSettings(); await Pause(300); Check(host.Settings.WindowState == WindowState.Normal, "and come back when minimized"); host.Settings!.Close();
 
             host.ShowWindow(); await Pause(400);
             Check(host.Window.IsVisible && store.OnScreen(), "the window comes back");

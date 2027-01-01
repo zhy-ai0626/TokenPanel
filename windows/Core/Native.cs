@@ -70,6 +70,10 @@ internal static partial class Native
     [LibraryImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)]
     private static unsafe partial bool GetProcessInformation(SafeProcessHandle process, int kind, void* info, int size);
 
+    [LibraryImport("kernel32.dll")] private static partial void QueryUnbiasedInterruptTime(out ulong time);
+    /// Time since the start of Windows, without the time it slept.
+    public static TimeSpan AwakeTime() { QueryUnbiasedInterruptTime(out var t); return TimeSpan.FromTicks((long)t); }
+
     public static unsafe void Slow(Process p, bool slow)
     {
         try

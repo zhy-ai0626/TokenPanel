@@ -19,7 +19,8 @@ public sealed class Host
     private PanelPage? windowPage, cornerPage;
     private SettingsPage? settingsPage;
     private DateTime cornerClosed;
-    private bool locked, quitting, wasPie;
+    private bool locked, dark, quitting, wasPie, pressedOpen;
+    private readonly IDisposable display;
     private readonly Application app;
     private readonly Action leave;
 
@@ -29,13 +30,14 @@ public sealed class Host
         this.app = app; Store = store; this.leave = leave ?? app.Shutdown;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         Dress();
-        Tray = new(Toggle, ShowWindow, ShowSettings, Quit);
-        store.OnScreen = () => !locked && (Desktop.Visible(Window) || Desktop.Visible(Corner));
-        store.Open = () => !locked && (Window is { IsVisible: true, WindowState: not WindowState.Minimized } || Corner?.IsVisible == true);
+        Tray = new(Press, Click, OpenCorner, ShowWindow, ShowSettings, Quit);
+        store.OnScreen = () => !locked && !dark && (Desktop.Visible(Window) || Desktop.Visible(Corner));
+        store.Open = () => !locked && !dark && (Window is { IsVisible: true, WindowState: not WindowState.Minimized } || Corner?.IsVisible == true);
         store.LowPower = () => Desktop.EnergySaver;
         store.Figure += () => { if (!quitting) Tray.Update(Store.Today, Store.Tray); };
-        store.Spoke += () => { if (Settings != null) Settings.Title = L("TokenPanel 设置", "TokenPanel Settings"); foreach (var w in new[] { Window, Corner, Settings }) Speak(w); };
+        store.Spoke += () => { Tray.Speak(); if (Settings != null) Settings.Title = L("TokenPanel 设置", "TokenPanel Settings"); foreach (var w in new[] { Window, Corner, Settings }) Speak(w); };
         store.Changed += () => { if (Store.Pie != wasPie) Resize(); };
+        display = Desktop.WatchDisplay(on => { if (dark != on) return; dark = !on; Later(Store.VisibilityChanged); });
         // These come on a thread of their own.
         SystemEvents.PowerModeChanged += Power; SystemEvents.TimeChanged += Time; SystemEvents.SessionSwitch += Session; SystemEvents.UserPreferenceChanged += Preference; SystemEvents.DisplaySettingsChanged += Time;
     }
@@ -53,9 +55,9 @@ public sealed class Host
 
     private void Dress()
     {
-        var dark = Desktop.DarkApps;
-        Paint.Use(dark);
-        app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
+        var night = Desktop.DarkApps;
+        Paint.Use(night);
+        app.ThemeMode = night ? ThemeMode.Dark : ThemeMode.Light;
         foreach (var w in new[] { Window, Corner, Settings }) if (w != null) { w.Background = Paint.Back; w.BorderBrush = Paint.Edge; }
     }
 
@@ -85,6 +87,8 @@ public sealed class Host
         return p;
     }
 
+    private bool shownBefore;
+
     /// Starting the app again shows its window: the tray may hide the icon.
     public void ShowWindow()
     {
@@ -104,16 +108,20 @@ public sealed class Host
             };
         }
         if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal;
+        var first = !shownBefore; shownBefore = true;
         Window.Show(); Window.Activate();
+        if (first) Desktop.Fit(Window, Window.ActualHeight);   // The height was chosen for the main screen, and it may be on another.
         Store.RefreshIfOld();
         if (Store.Pie) Later(Resize);
     }
 
-    public void Toggle()
+    /// The press takes the focus from an open panel, which closes it before the icon hears of the press.
+    internal void Press() => pressedOpen = Corner?.IsVisible == true || DateTime.UtcNow - cornerClosed < TimeSpan.FromMilliseconds(300);
+    internal void Click() { if (pressedOpen) Corner?.Hide(); else OpenCorner(); }
+    public void Toggle() { Press(); Click(); }
+
+    private void OpenCorner()
     {
-        // The click on the icon has already closed it.
-        if (Corner?.IsVisible == true) { Corner.Hide(); return; }
-        if (DateTime.UtcNow - cornerClosed < TimeSpan.FromMilliseconds(250)) return;
         if (Corner == null)
         {
             Corner = Make("TokenPanel", 540, 680);
@@ -140,19 +148,14 @@ public sealed class Host
         if (Corner?.IsVisible == true) Place();
         if (Window is { IsVisible: true, WindowState: WindowState.Normal } && (Store.Pie || wasPie))
         {
-            var area = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(Window).Handle).WorkingArea;
-            var scale = VisualTreeHelper.GetDpi(Window).DpiScaleY;
-            double frame = Window.ActualHeight - windowPage!.ActualHeight, room = area.Height / scale - 20;
-            Window.Height = Math.Min(Store.Pie ? windowPage.FullHeight + frame : 800, room);
-            var bottom = area.Bottom / scale;
-            if (Window.Top + Window.Height > bottom) Window.Top = Math.Max(area.Top / scale, bottom - Window.Height);
+            var frame = Window.ActualHeight - windowPage!.ActualHeight;
+            Desktop.Fit(Window, Store.Pie ? windowPage.FullHeight + frame : 800);
         }
         wasPie = Store.Pie;
     }
 
     public void ShowSettings()
     {
-        Store.Look();
         Corner?.Hide();
         if (Settings == null)
         {
@@ -163,8 +166,9 @@ public sealed class Host
             Settings.Closed += (_, _) => { settingsPage?.Gone(); settingsPage = null; Settings = null; };
         }
         Settings.Title = L("TokenPanel 设置", "TokenPanel Settings");
+        if (Settings.WindowState == WindowState.Minimized) Settings.WindowState = WindowState.Normal;
         Settings.Show(); Settings.Activate();
-        Store.Raise();
+        Store.LookAgain();
     }
 
     public void Quit()
@@ -172,7 +176,7 @@ public sealed class Host
         if (quitting) return;
         quitting = true;
         SystemEvents.PowerModeChanged -= Power; SystemEvents.TimeChanged -= Time; SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Preference; SystemEvents.DisplaySettingsChanged -= Time;
-        Tray.Dispose();
+        Tray.Dispose(); display.Dispose();
         Child.StopAll(); Scratch.CleanUp();
         leave();
     }

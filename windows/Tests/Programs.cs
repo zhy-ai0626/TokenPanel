@@ -130,6 +130,16 @@ static class Programs
         Check(Fake("dayfails").Load(last: () => true) is { Days.Count: 1, Last: null }, "a failure there does not spoil the rest");
         Check(Failure(Fake("noisy")).EndsWith("THE END"), "a long error is cut to its end");
         Check(Failure(Fake("empty")) != "", "a run without a result is an error, not zero usage");
+        var ownConfig = Environment.GetEnvironmentVariable("TOKSCALE_CONFIG_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TOKSCALE_CONFIG_DIR", box);
+            Check(new Engine("x").SettingsPlace == Path.Combine(box, "settings.json"), "tokscale's own folder setting is followed");
+            Environment.SetEnvironmentVariable("TOKSCALE_CONFIG_DIR", "relative");
+            Check(Path.IsPathFullyQualified(new Engine("x").SettingsPlace) || new Engine("x").SettingsPlace.StartsWith("%APPDATA%"), "but not a relative one");
+        }
+        finally { Environment.SetEnvironmentVariable("TOKSCALE_CONFIG_DIR", ownConfig); }
+        var woke = Awake.Now; Thread.Sleep(60); Check((Awake.Now - woke).TotalMilliseconds is > 30 and < 5000, "the clock runs");
         Check(Failure(new Engine(Path.Combine(box, "no such.exe"), box)).Contains("无法启动"), "an engine that is missing says so");
 
         using var port = new TcpListener(IPAddress.Loopback, 0);
@@ -206,6 +216,7 @@ static class Programs
         File.WriteAllText(Path.Combine(folder, "codex.cmd"), ""); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.cmd"), "npm's batch file does");
         File.WriteAllText(Path.Combine(folder, "codex.exe"), "echo not installed"); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.cmd"), "a text file named .exe is no program");
         File.WriteAllText(Path.Combine(folder, "codex.exe"), "MZ"); Check(new Finder { Folders = [folder] }.Program("codex")!.EndsWith("codex.exe"), "a real program comes first");
+        Check(Finder.WindowsProgram(Path.Combine(house, "<version>"), "claude") == null, "a folder that cannot be opened holds no program");
         Check(Finder.Here() is { Folders.Count: > 5, Apps.Count: > 0 }, "this PC can be searched");
     }
 

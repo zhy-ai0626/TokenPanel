@@ -31,11 +31,11 @@ internal static partial class Desktop
         return false;
     }
 
-    /// Puts the window into the corner where the taskbar's icons are, on the screen with the pointer.
+    /// Puts the window into the corner where the taskbar's icons are, on the screen with the pointer. One that is open stays on its screen.
     public static void ToCorner(Window w, double width, Func<double, double> height)
     {
         var h = new WindowInteropHelper(w).EnsureHandle();
-        var s = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
+        var s = w.IsVisible ? System.Windows.Forms.Screen.FromHandle(h) : System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position);
         var a = s.WorkingArea;
         SetWindowPos(h, 0, a.Left + a.Width / 2, a.Top + a.Height / 2, 0, 0, 0x15);   // Onto that screen first, so that its scaling counts.
         var scale = System.Windows.Media.VisualTreeHelper.GetDpi(w).DpiScaleX;
@@ -46,6 +46,38 @@ internal static partial class Desktop
         var y = a.Top > s.Bounds.Top ? a.Top + g : a.Bottom - ph - g;
         SetWindowPos(h, 0, x, y, pw, ph, 0x14);
     }
+
+    /// Gives a window that is showing this height, or as much as its screen has room for, and keeps its lower edge on the screen.
+    public static void Fit(Window w, double height)
+    {
+        var h = new WindowInteropHelper(w).Handle;
+        if (!GetWindowRect(h, out var r)) return;
+        var a = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
+        var ph = Math.Min((int)Math.Ceiling(height * System.Windows.Media.VisualTreeHelper.GetDpi(w).DpiScaleY), a.Height);
+        SetWindowPos(h, 0, r.L, Math.Max(a.Top, Math.Min(r.T, a.Bottom - ph)), r.Right - r.L, ph, 0x14);
+    }
+
+    // Whether the display is on. Windows says so at once and whenever it changes.
+    [LibraryImport("user32.dll", SetLastError = true)] private static partial nint RegisterPowerSettingNotification(nint h, in Guid what, int flags);
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool UnregisterPowerSettingNotification(nint handle);
+    public static IDisposable WatchDisplay(Action<bool> on)
+    {
+        var what = new Guid("2B84C20E-AD23-4ddf-93DB-05FFBD7EFCA5");   // GUID_SESSION_DISPLAY_STATUS
+        var source = new HwndSource(new HwndSourceParameters("TokenPanel display") { WindowStyle = 0, Width = 0, Height = 0 });
+        source.AddHook((nint h, int message, nint w, nint l, ref bool handled) =>
+        {
+            // WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE: the setting's id, the size of its value, and the value: 0 off, 1 on, 2 dimmed.
+            if (message == 0x218 && w == 0x8013 && Marshal.PtrToStructure<Guid>(l) == what) on(Marshal.ReadInt32(l, 20) != 0);
+            return 0;
+        });
+        var n = RegisterPowerSettingNotification(source.Handle, what, 0);
+        return new Watch(() => { if (n != 0) UnregisterPowerSettingNotification(n); source.Dispose(); });
+    }
+    private sealed class Watch(Action end) : IDisposable { public void Dispose() => end(); }
+
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static partial bool AllowSetForegroundWindow(int process);
+    /// The copy that is running already may come to the front; only a program the user has just started can allow that.
+    public static void LetOthersCome() => AllowSetForegroundWindow(-1);
 
     public static void Round(Window w) => DwmSetWindowAttribute(new WindowInteropHelper(w).EnsureHandle(), 33, 2, 4);
 

@@ -155,7 +155,11 @@ public static class Ui
         place.Content = page;
         if (focus == null) return;
         place.UpdateLayout();
+        // Focus would scroll to the button, away from where the user is reading.
+        RequestBringIntoViewEventHandler stay = (_, e) => e.Handled = true;
+        place.AddHandler(FrameworkElement.RequestBringIntoViewEvent, stay);
         Find(place, focus)?.Focus();
+        place.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, stay);
     }
     public static UIElement? Find(DependencyObject root, string id)
     {

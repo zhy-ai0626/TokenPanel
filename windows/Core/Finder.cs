@@ -66,7 +66,7 @@ public sealed class Finder
         var paths = new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine }.Select(t => Environment.GetEnvironmentVariable("PATH", t));
         return new()
         {
-            Home = home, Folders = UsualFolders(home, local, roaming, programs, paths),
+            Home = home, Folders = [.. UsualFolders(home, local, roaming, programs, paths).Where(Directory.Exists)],   // One question for a network folder that is away, not one for each tool.
             Apps = OperatingSystem.IsWindows() ? InstalledApps() : new Dictionary<string, string>(),
             Packages = OperatingSystem.IsWindows() ? StorePackages() : new Dictionary<string, string>()
         };
@@ -167,7 +167,7 @@ public sealed class Finder
         try { using var f = File.OpenRead(file); return f.ReadByte() == 'M' && f.ReadByte() == 'Z'; }
         // A link of the Store cannot be opened, but it can be started.
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return File.Exists(file); }
     }
 
     /// "Claude" also matches "Claude 1.2.3" and "Claude (User)", but not "Claude Code Helper".

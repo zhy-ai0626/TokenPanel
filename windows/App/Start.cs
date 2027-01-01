@@ -16,8 +16,17 @@ public static class Start
         if (args is ["--selfcheck", var folder]) return SelfCheck.Run(folder);
 
         // A second start only shows the window of the first.
-        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\TokenPanel.Show", out var first);
-        if (!first) { show.Set(); return 0; }
+        EventWaitHandle show; bool first;
+        try { show = new(false, EventResetMode.AutoReset, @"Local\TokenPanel.Show", out first); }
+        catch (UnauthorizedAccessException)
+        {
+            English = Options.Load(Kept).Language.IsEnglish(Store.SystemLanguage);
+            MessageBox.Show(L("TokenPanel 已经以管理员身份在运行，请点任务栏右下角的图标打开它。想正常启动，请先从图标的右键菜单退出。",
+                "TokenPanel is already running as administrator. Open it with its icon at the right end of the taskbar. To start it normally, quit it first from the icon's menu."), "TokenPanel");
+            return 1;
+        }
+        using var keep = show;
+        if (!first) { Desktop.LetOthersCome(); show.Set(); return 0; }
 
         var app = new Application();
         app.DispatcherUnhandledException += (_, e) => { Log(e.Exception); e.Handled = true; };

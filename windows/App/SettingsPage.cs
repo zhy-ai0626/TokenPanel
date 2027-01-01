@@ -11,12 +11,18 @@ public sealed class SettingsPage : ContentControl
     public enum Part { General, Tools, Data }
     private readonly Store store;
     private Part part;
-    private bool stale = true;
+    private bool stale = true, listOpen;
+    private readonly DockPanel all = new();
+    private readonly ContentControl top = new() { Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Stretch }, body = new() { Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private readonly ScrollViewer scroll;
 
     public SettingsPage(Store store, Part part = Part.General)
     {
         this.store = store; this.part = part;
         Focusable = false; HorizontalContentAlignment = HorizontalAlignment.Stretch; VerticalContentAlignment = VerticalAlignment.Stretch; FontFamily = Ui.Font;
+        scroll = new() { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        DockPanel.SetDock(top, Dock.Top); all.Children.Add(top); all.Children.Add(scroll);
+        Content = all;
         IsVisibleChanged += (_, _) => { if (IsVisible && stale) Draw(); };
         Action changed = () => { stale = true; if (IsVisible) Draw(); };
         store.Changed += changed;
@@ -27,16 +33,14 @@ public sealed class SettingsPage : ContentControl
 
     public void Draw()
     {
+        if (listOpen) { stale = true; return; }   // It would close before the user has chosen.
         stale = false;
-        var choice = Choice("page", [(Part.General, L("通用", "General")), (Part.Tools, L("AI 工具", "AI tools")), (Part.Data, L("数据与关于", "Data and about"))], part, p => { part = p; Draw(); });
+        var choice = Choice("page", [(Part.General, L("通用", "General")), (Part.Tools, L("AI 工具", "AI tools")), (Part.Data, L("数据与关于", "Data and about"))], part, p => { part = p; Draw(); scroll.ScrollToTop(); });
         choice.Margin = new(16, 12, 16, 12);
         var page = part switch { Part.General => General(), Part.Tools => ToolList(), _ => Data() };
         page.Margin = new(16);
-        var d = new DockPanel { Background = Paint.Back };
-        DockPanel.SetDock(choice, Dock.Top); d.Children.Add(choice);
-        var line = Line(); DockPanel.SetDock(line, Dock.Top); d.Children.Add(line);
-        d.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
-        Replace(this, d);
+        all.Background = Paint.Back;
+        Replace(top, V(0, choice, Line())); Replace(body, page);
     }
 
     private static TextBlock Small(string s, Brush? color = null) => T(s, 11, color ?? Paint.Soft, wrap: true);
@@ -47,11 +51,13 @@ public sealed class SettingsPage : ContentControl
         return Row(16, (text, -1), (H(8, control), 0));
     }
 
-    private static ComboBox Pick<T>(string id, string name, (T Value, string Name)[] items, T now, Action<T> set)
+    private ComboBox Pick<T>(string id, string name, (T Value, string Name)[] items, T now, Action<T> set)
     {
         var c = new ComboBox { Uid = id, FontSize = 12, MinWidth = 130, VerticalAlignment = VerticalAlignment.Center };
         foreach (var (_, n) in items) c.Items.Add(n);
         c.SelectedIndex = Array.FindIndex(items, i => EqualityComparer<T>.Default.Equals(i.Value, now));
+        c.DropDownOpened += (_, _) => listOpen = true;
+        c.DropDownClosed += (_, _) => { listOpen = false; c.Dispatcher.BeginInvoke(() => { if (stale && IsVisible) Draw(); }); };
         // Later: the list must be closed before the page is drawn anew.
         c.SelectionChanged += (_, _) => { var i = c.SelectedIndex; if (i >= 0) c.Dispatcher.BeginInvoke(() => set(items[i].Value)); };
         return c.Named(name);
@@ -79,7 +85,7 @@ public sealed class SettingsPage : ContentControl
         var none = store.Findings.Except(here).Except(old).ToList();
         var page = V(12, Row(12, (Small(L("按命令行程序和桌面 App 识别。开关决定面板里显不显示它的额度，用量统计不受影响。",
             "Found by their command line programs and apps. The switches show or hide the limits in the panel; the usage is counted either way.")), -1),
-            (Push(L("重新检测", "Look again"), "look", () => { store.Look(); store.Raise(); }), 0)));
+            (Push(L("重新检测", "Look again"), "look", store.LookAgain), 0)));
         if (here.Count > 0) page.Add(List(L("已安装", "Installed"), here), 12);
         if (old.Count > 0) page.Add(List(L("只剩记录", "Records only"), old), 12);
         if (none.Count > 0) page.Add(Small(L("没有找到：", "Not found: ") + string.Join(L("、", ", "), none.Select(f => f.Kit.Tool.Name()))), 12);
@@ -137,8 +143,8 @@ public sealed class SettingsPage : ContentControl
                 Setting(L("价格表", "Price list"), L("费用按公开价格估算，不是账单。更新需要联网。", "Costs are estimates from public prices, not a bill. Updating goes online."), store.Busy ? Spinner() : null, update),
                 store.Error is { } e ? Copyable(e.Text, 11, Paint.Warn) : store.Note is { } n ? Small(n.Text) : null,
                 Line(),
-                Setting(L("日期按哪个时区划分", "Time zone of the days"), L(@"想换时区，改 %APPDATA%\tokscale\settings.json 里的 scanner.bucketTimezone，比如 Europe/London。",
-                    @"To change it, edit scanner.bucketTimezone in %APPDATA%\tokscale\settings.json, for example to Europe/London."), T(store.ZoneName, 12, Paint.Soft)))),
+                Setting(L("日期按哪个时区划分", "Time zone of the days"), L($"想换时区，改 {store.SettingsPlace} 里的 scanner.bucketTimezone，比如 Europe/London。",
+                    $"To change it, edit scanner.bucketTimezone in {store.SettingsPlace}, for example to Europe/London."), T(store.ZoneName, 12, Paint.Soft)))),
             Card(V(6, T(L("隐私", "Privacy"), 12, bold: true),
                 Small(L("用量只读本机记录，不上传。统计程序以离线模式运行，代理也指向一个不通的地址。", "The usage comes from records on this PC and is not uploaded. The counting program runs in its offline mode, with its proxy set to an address that leads nowhere.")),
                 Small(PanelPage.Privacy()))),

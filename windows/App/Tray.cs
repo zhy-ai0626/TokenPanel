@@ -14,19 +14,27 @@ public sealed class Tray : IDisposable
     private nint handle;
     private (string, bool, int) shown;
 
-    public Tray(Action toggle, Action window, Action settings, Action quit)
+    private readonly Action window, settings, quit;
+
+    /// `press` comes when the button goes down on the icon, `click` when it goes up again. The second click of two brings only `twice`.
+    public Tray(Action press, Action click, Action twice, Action window, Action settings, Action quit)
     {
-        icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) toggle(); };
+        (this.window, this.settings, this.quit) = (window, settings, quit);
+        icon.MouseDown += (_, e) => { if (e.Button == Forms.MouseButtons.Left) press(); };
+        icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) click(); };
+        icon.MouseDoubleClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) twice(); };
         icon.ContextMenuStrip = menu;
-        menu.Opening += (_, e) =>
-        {
-            menu.Items.Clear();
-            menu.Items.Add(L("打开窗口", "Open the window"), null, (_, _) => window());
-            menu.Items.Add(L("设置…", "Settings…"), null, (_, _) => settings());
-            menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add(L("退出 TokenPanel", "Quit TokenPanel"), null, (_, _) => quit());
-            e.Cancel = false;
-        };
+        Speak();
+    }
+
+    /// The menu in the current language. Made before it opens: an empty menu would be placed for its empty size.
+    public void Speak()
+    {
+        menu.Items.Clear();
+        menu.Items.Add(L("打开窗口", "Open the window"), null, (_, _) => window());
+        menu.Items.Add(L("设置…", "Settings…"), null, (_, _) => settings());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add(L("退出 TokenPanel", "Quit TokenPanel"), null, (_, _) => quit());
     }
 
     /// At most four characters: "72M", "1.5B", "$54"; three where the icon is `small`.
@@ -38,7 +46,9 @@ public sealed class Tray : IDisposable
                 if (v >= size * 0.9995) { var x = v / size; return before + (x < 9.95 && before == "" && !small ? x.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(x).ToString(CultureInfo.InvariantCulture)) + unit; }
             return before + Math.Round(v).ToString(CultureInfo.InvariantCulture);
         }
-        return what switch { TrayFigure.Tokens => Few(u.Total, ""), TrayFigure.Cost => Few(u.Cost, "$"), _ => "" };
+        if (what == TrayFigure.Cost && u.Cost == 0 && (u.Unpriced > 0 || u.PartlyPriced)) return "$?";
+        var said = what switch { TrayFigure.Tokens => Few(u.Total, ""), TrayFigure.Cost => Few(u.Cost, "$"), _ => "" };
+        return what == TrayFigure.Cost && (u.Unpriced > 0 || u.PartlyPriced) && said.Length < 4 && !small ? said + "+" : said;
     }
 
     public static string Hover(Usage? u) => u is not { } t ? L("TokenPanel：还没有统计", "TokenPanel: nothing counted yet")
@@ -48,7 +58,7 @@ public sealed class Tray : IDisposable
     {
         var size = Forms.SystemInformation.SmallIconSize.Width;
         var text = today is { } u ? Short(u, what, size < 24) : "";
-        icon.Text = Hover(today);   // At most 127 characters.
+        icon.Text = what == TrayFigure.None ? "TokenPanel" : Hover(today);   // Without a figure nothing is counted in the background, so it would be old. At most 127 characters.
         var now = (text, Desktop.DarkTaskbar, size);
         if (now != shown || handle == 0)
         {
