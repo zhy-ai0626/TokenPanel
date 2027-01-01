@@ -14,7 +14,7 @@ public sealed class MissingRuntime() : SpokenException(new("这台电脑缺少�
 }
 
 /// Runs the bundled tokscale, always with `--offline`.
-public sealed class Engine(string binary, string? config = null, IReadOnlyList<string>? before = null)
+public sealed class Engine(string binary, string? config = null, IReadOnlyList<string>? before = null, string? home = null)
 {
     /// Where tokscale keeps its settings, prices and cache.
     private readonly string config = config ?? (OperatingSystem.IsWindows()
@@ -45,6 +45,8 @@ public sealed class Engine(string binary, string? config = null, IReadOnlyList<s
     {
         using var folder = new Scratch();
         Dictionary<string, string?> variables = new() { ["TOKSCALE_CONFIG_DIR"] = settings ?? config };
+        // tokscale looks for records where HOME points, but on Windows the tools write theirs to the user's folder, which it takes without HOME.
+        if (home != null || OperatingSystem.IsWindows()) variables["HOME"] = home;
         // `--offline` already forbids it; should a request slip through, it ends at a closed door.
         if (!online) foreach (var k in new[] { "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY" }) variables[k] = "http://127.0.0.1:9";
         if (!online) variables["NO_PROXY"] = null;

@@ -11,6 +11,7 @@ public sealed class PanelPage : ContentControl
 {
     private readonly Store store;
     private readonly ContentControl header = Place(), main = Place(), footer = Place();
+    private readonly Grid all = new();
     private bool stale = true, allModels, toolCost, modelCost;
     public event Action? OpenSettings, Quit;
     /// The height of the contents has changed.
@@ -24,7 +25,6 @@ public sealed class PanelPage : ContentControl
         Focusable = false; HorizontalContentAlignment = HorizontalAlignment.Stretch; VerticalContentAlignment = VerticalAlignment.Stretch;
         FontFamily = Ui.Font;
         var scroll = new ScrollViewer { Content = main, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
-        var all = new Grid();
         foreach (var (x, h) in new (UIElement, GridLength)[] { (header, GridLength.Auto), (scroll, new(1, GridUnitType.Star)), (footer, GridLength.Auto) })
         {
             all.RowDefinitions.Add(new() { Height = h });
@@ -43,7 +43,7 @@ public sealed class PanelPage : ContentControl
     public void Draw()
     {
         stale = false;
-        Background = Paint.Back;
+        all.Background = Paint.Back;
         Replace(header, Header()); Replace(main, Main()); Replace(footer, Footer());
     }
 

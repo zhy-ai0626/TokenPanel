@@ -29,13 +29,13 @@ public sealed class Tray : IDisposable
         };
     }
 
-    /// At most four characters: "72M", "1.5B", "$54".
-    public static string Short(Usage u, TrayFigure what)
+    /// At most four characters: "72M", "1.5B", "$54"; three where the icon is `small`.
+    public static string Short(Usage u, TrayFigure what, bool small = false)
     {
-        static string Few(double v, string before)
+        string Few(double v, string before)
         {
             foreach (var (size, unit) in new[] { (1e9, "B"), (1e6, "M"), (1e3, "K") })
-                if (v >= size * 0.9995) { var x = v / size; return before + (x < 9.95 && before == "" ? x.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(x).ToString(CultureInfo.InvariantCulture)) + unit; }
+                if (v >= size * 0.9995) { var x = v / size; return before + (x < 9.95 && before == "" && !small ? x.ToString("0.#", CultureInfo.InvariantCulture) : Math.Round(x).ToString(CultureInfo.InvariantCulture)) + unit; }
             return before + Math.Round(v).ToString(CultureInfo.InvariantCulture);
         }
         return what switch { TrayFigure.Tokens => Few(u.Total, ""), TrayFigure.Cost => Few(u.Cost, "$"), _ => "" };
@@ -46,9 +46,10 @@ public sealed class Tray : IDisposable
 
     public void Update(Usage? today, TrayFigure what)
     {
-        var text = today is { } u ? Short(u, what) : "";
+        var size = Forms.SystemInformation.SmallIconSize.Width;
+        var text = today is { } u ? Short(u, what, size < 24) : "";
         icon.Text = Hover(today);   // At most 127 characters.
-        var now = (text, Desktop.DarkTaskbar, Forms.SystemInformation.SmallIconSize.Width);
+        var now = (text, Desktop.DarkTaskbar, size);
         if (now != shown || handle == 0)
         {
             using var b = Draw(text, now.Item2 ? Color.White : Color.Black, now.Item3);

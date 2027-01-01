@@ -122,9 +122,12 @@ public static partial class SelfCheck
         void Dress(bool dark) { Paint.Use(dark); app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light; }
         async Task Take(string name, ContentControl page, double width, double height, Func<double>? full = null, Action? then = null)
         {
-            var w = new Window { Width = width, Height = height, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Left = -6000, Top = 0, ShowInTaskbar = false, ShowActivated = false, Content = page, Background = Paint.Back };
+            var w = new Window { Width = width, Height = height, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Left = -6000, Top = 0, ShowInTaskbar = false, ShowActivated = false, Background = Paint.Back };
+            // A window cannot be higher than the screen, but what is on a canvas can.
+            page.Width = width; page.Height = height;
+            w.Content = new Canvas { Children = { page } };
             w.Show(); await Pause(120);
-            if (full != null) { w.Height = full(); await Pause(80); }
+            if (full != null) { page.Height = full(); await Pause(80); }
             then?.Invoke(); await Pause(60);
             Keep(page, Path.Combine(folder, name + ".png"));
             foreach (var t in Cut(page).Distinct()) Check(t.StartsWith("(tooltip)"), $"{name}: text is cut: {t}");
@@ -168,7 +171,7 @@ public static partial class SelfCheck
         {
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
             g.FillRectangle(System.Drawing.Brushes.Black, 0, 0, 320, 80); g.FillRectangle(System.Drawing.Brushes.WhiteSmoke, 0, 80, 320, 80);
-            string[] texts = ["", "0", "950", "72K", "4.7M", "123M", "1.5B", "$54"];
+            string[] texts = ["", "0", "950", "72K", "4.7M", "123M", "1.5B", "$54"];   // As the taskbar shows them at 100 % and 200 %.
             for (var row = 0; row < 4; row++)
                 for (var i = 0; i < 8; i++)
                 {
@@ -180,7 +183,7 @@ public static partial class SelfCheck
                 }
         }
         sheet.Save(Path.Combine(folder, "tray.png"));
-        Check(Tray.Short(new() { Input = 72_008_109 }, TrayFigure.Tokens) == "72M" && Tray.Short(new() { Input = 999_960 }, TrayFigure.Tokens) == "1M" && Tray.Short(new() { Input = 1_540_000_000 }, TrayFigure.Tokens) == "1.5B" && Tray.Short(new() { Cost = 54.52 }, TrayFigure.Cost) == "$55" && Tray.Short(new(), TrayFigure.Tokens) == "0" && Tray.Short(new() { Cost = 1234 }, TrayFigure.Cost) == "$1K", "the tray's short figures");
+        Check(Tray.Short(new() { Input = 72_008_109 }, TrayFigure.Tokens) == "72M" && Tray.Short(new() { Input = 999_960 }, TrayFigure.Tokens) == "1M" && Tray.Short(new() { Input = 1_540_000_000 }, TrayFigure.Tokens) == "1.5B" && Tray.Short(new() { Cost = 54.52 }, TrayFigure.Cost) == "$55" && Tray.Short(new(), TrayFigure.Tokens) == "0" && Tray.Short(new() { Cost = 1234 }, TrayFigure.Cost) == "$1K" && Tray.Short(new() { Input = 4_700_000 }, TrayFigure.Tokens, true) == "5M", "the tray's short figures");
         foreach (var en in new[] { false, true }) { English = en; Check(Tray.Hover(new() { Input = 999_999_999_999, Cost = 9_999_999.99, Unpriced = 5 }).Length <= 127, "the tray's text is short enough"); }
     }
 
@@ -196,8 +199,6 @@ public static partial class SelfCheck
         var now = DateTimeOffset.UtcNow;
         string Said(DateTimeOffset at, int id) => $"{{\"type\":\"assistant\",\"timestamp\":\"{at.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}\",\"sessionId\":\"s\",\"requestId\":\"r{id}\",\"cwd\":\"/p\",\"message\":{{\"id\":\"m{id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-6\",\"usage\":{{\"input_tokens\":{id * 1000},\"output_tokens\":500,\"cache_read_input_tokens\":90000,\"cache_creation_input_tokens\":0}}}}}}";
         File.WriteAllLines(Path.Combine(project, "s.jsonl"), Enumerable.Range(1, 40).Select(i => Said(now.AddHours(-i * 0.5), i)));
-        var old = Environment.GetEnvironmentVariable("USERPROFILE");
-        Environment.SetEnvironmentVariable("USERPROFILE", home);
         try
         {
             var shipped = Path.Combine(AppContext.BaseDirectory, "engine", "tokscale.exe");
@@ -209,9 +210,9 @@ public static partial class SelfCheck
             Check(drawer.Load()?.AsSpan().SequenceEqual("secret"u8) == true && !File.ReadAllText(Path.Combine(box, "pass.bin")).Contains("secret"), "the pass is kept, and encrypted");
             drawer.Save(null); Check(drawer.Load() == null, "and removed");
 
-            var store = new Store(new Engine(shipped, conf), options, new WorkBuddy(new Pocket(), _ => { }), () => new Finder { Home = home });
+            var store = new Store(new Engine(shipped, conf, home: home), options, new WorkBuddy(new Pocket(), _ => { }), () => new Finder { Home = home });
             var draws = 0; store.Changed += () => draws++;
-            var host = new Host(app, store);
+            var left = false; var host = new Host(app, store, () => left = true);
             host.Start();
             await Until(() => store.Snap != null || store.Error != null, 60);
             Check(store.Error == null && store.Snap != null, "a report arrives: " + store.Error?.Text);
@@ -251,9 +252,10 @@ public static partial class SelfCheck
             Check(Options.Load(kept) is { Language: Language.En, Span: Span.Last24h, TrayHint: true }, "the choices are kept");
             store.Refresh(); await Pause(150); host.Quit();
             await Pause(1500);
+            Check(left, "quitting ends the app");
             Check(!System.Diagnostics.Process.GetProcessesByName("tokscale").Any(), "quitting stops the counting program");
         }
-        finally { Environment.SetEnvironmentVariable("USERPROFILE", old); }
+        finally { Child.StopAll(); }
         try { Directory.Delete(box, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.AppendLine("note  a test folder stays: " + box); }
     }
 

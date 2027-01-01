@@ -19,7 +19,7 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Not compressed: it would need more memory and time at every start, and the download is a zip anyway. -->
     <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>

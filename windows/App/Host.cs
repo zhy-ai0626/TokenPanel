@@ -21,10 +21,12 @@ public sealed class Host
     private DateTime cornerClosed;
     private bool locked, quitting, wasPie;
     private readonly Application app;
+    private readonly Action leave;
 
-    public Host(Application app, Store store)
+    /// `leave` ends the app; the self-check goes on instead.
+    public Host(Application app, Store store, Action? leave = null)
     {
-        this.app = app; Store = store;
+        this.app = app; Store = store; this.leave = leave ?? app.Shutdown;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         Dress();
         Tray = new(Toggle, ShowWindow, ShowSettings, Quit);
@@ -54,6 +56,7 @@ public sealed class Host
         var dark = Desktop.DarkApps;
         Paint.Use(dark);
         app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
+        foreach (var w in new[] { Window, Corner, Settings }) if (w != null) { w.Background = Paint.Back; w.BorderBrush = Paint.Edge; }
     }
 
     public void Start()
@@ -116,7 +119,7 @@ public sealed class Host
             Corner = Make("TokenPanel", 540, 680);
             Corner.WindowStartupLocation = WindowStartupLocation.Manual;
             Corner.WindowStyle = WindowStyle.None; Corner.ResizeMode = ResizeMode.NoResize; Corner.ShowInTaskbar = false; Corner.Topmost = true;
-            Corner.BorderThickness = new(0);
+            Corner.BorderThickness = new(1); Corner.BorderBrush = Paint.Edge;
             Corner.Content = cornerPage = Page();
             Corner.Deactivated += (_, _) => { cornerClosed = DateTime.UtcNow; Corner.Hide(); };
             Corner.Closing += (_, e) => { if (!quitting) { e.Cancel = true; Corner.Hide(); } };
@@ -129,7 +132,7 @@ public sealed class Host
         Store.RefreshIfOld();
         if (Store.Pie) Later(Resize);
     }
-    private void Place() => Desktop.ToCorner(Corner!, 540, room => Store.Pie && cornerPage!.FullHeight > 100 ? cornerPage.FullHeight + 2 : Math.Min(680, room));
+    private void Place() => Desktop.ToCorner(Corner!, 540, room => Store.Pie && cornerPage!.FullHeight > 100 ? cornerPage.FullHeight + 3 : Math.Min(680, room));
 
     /// With pies the panel shrinks to its contents; with bars it has its usual height and scrolls.
     private void Resize()
@@ -171,6 +174,6 @@ public sealed class Host
         SystemEvents.PowerModeChanged -= Power; SystemEvents.TimeChanged -= Time; SystemEvents.SessionSwitch -= Session; SystemEvents.UserPreferenceChanged -= Preference; SystemEvents.DisplaySettingsChanged -= Time;
         Tray.Dispose();
         Child.StopAll(); Scratch.CleanUp();
-        app.Shutdown();
+        leave();
     }
 }

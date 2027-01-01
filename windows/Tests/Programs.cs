@@ -241,11 +241,9 @@ static class RealEngine
         var now = DateTimeOffset.UtcNow;
         string Said(DateTimeOffset at, string id, string model, int input) => $$$"""{"type":"assistant","timestamp":"{{{at.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}}}","sessionId":"s","requestId":"r{{{id}}}","cwd":"/p","message":{"id":"m{{{id}}}","type":"message","role":"assistant","model":"{{{model}}}","usage":{"input_tokens":{{{input}}},"output_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":0} } }""".Replace("} }", "}}");
         File.WriteAllLines(Path.Combine(project, "s.jsonl"), [Said(now.AddDays(-3), "1", "claude-opus-5-6", 1000), Said(now.AddHours(-20), "2", "claude-opus-5-6", 200), Said(now.AddMinutes(-1), "3", "claude-sonnet-5-6", 30)]);
-        var old = new[] { "HOME", "USERPROFILE" }.Select(k => (k, Environment.GetEnvironmentVariable(k))).ToList();
-        foreach (var (k, _) in old) Environment.SetEnvironmentVariable(k, home);
         try
         {
-            var e = new Engine(binary, conf);
+            var e = new Engine(binary, conf, home: home);
             for (var round = 1; round <= 2; round++)   // The second one finds a warm cache.
             {
                 var s = e.Load(last: () => true);
@@ -260,6 +258,6 @@ static class RealEngine
             var quiet = System.Diagnostics.Stopwatch.StartNew();
             Check(e.Load(pace: new Pace(quiet: true)).Days.Count > 0, "a quiet report"); Console.WriteLine($"quiet report: {quiet.Elapsed.TotalSeconds:F1} s");
         }
-        finally { foreach (var (k, v) in old) Environment.SetEnvironmentVariable(k, v); Directory.Delete(home, true); }
+        finally { Directory.Delete(home, true); }
     }
 }

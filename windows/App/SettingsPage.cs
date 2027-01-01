@@ -28,12 +28,11 @@ public sealed class SettingsPage : ContentControl
     public void Draw()
     {
         stale = false;
-        Background = Paint.Back;
         var choice = Choice("page", [(Part.General, L("通用", "General")), (Part.Tools, L("AI 工具", "AI tools")), (Part.Data, L("数据与关于", "Data and about"))], part, p => { part = p; Draw(); });
         choice.Margin = new(16, 12, 16, 12);
         var page = part switch { Part.General => General(), Part.Tools => ToolList(), _ => Data() };
         page.Margin = new(16);
-        var d = new DockPanel();
+        var d = new DockPanel { Background = Paint.Back };
         DockPanel.SetDock(choice, Dock.Top); d.Children.Add(choice);
         var line = Line(); DockPanel.SetDock(line, Dock.Top); d.Children.Add(line);
         d.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
