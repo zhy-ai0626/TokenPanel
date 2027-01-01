@@ -53,7 +53,8 @@ internal static partial class Desktop
         var h = new WindowInteropHelper(w).Handle;
         if (!GetWindowRect(h, out var r)) return;
         var a = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
-        var ph = Math.Min((int)Math.Ceiling(height * System.Windows.Media.VisualTreeHelper.GetDpi(w).DpiScaleY), a.Height);
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(w).DpiScaleY;
+        var ph = (int)Math.Min(Math.Ceiling(height * scale), a.Height - 20 * scale);   // A little room stays above and below.
         SetWindowPos(h, 0, r.L, Math.Max(a.Top, Math.Min(r.T, a.Bottom - ph)), r.Right - r.L, ph, 0x14);
     }
 
