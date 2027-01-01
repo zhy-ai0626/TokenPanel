@@ -42,6 +42,10 @@ if ($Only -ne 'tests') {
     New-Item -ItemType Directory -Force "$out\engine" | Out-Null
     Copy-Item $engine "$out\engine\"
     Copy-Item ..\THIRD_PARTY.txt $out
+    # The app carries the .NET runtime, so its licence goes along.
+    $sdk = Split-Path (Get-Command dotnet).Source
+    Copy-Item (Join-Path $sdk 'LICENSE.txt') (Join-Path $out 'DOTNET_LICENSE.txt')
+    Copy-Item (Join-Path $sdk 'ThirdPartyNotices.txt') (Join-Path $out 'DOTNET_THIRD_PARTY.txt')
     # Opens the finished app's windows with made-up figures. Pictures and results go to windows\dist\selfcheck.
     $check = Start-Process "$out\TokenPanel.exe" -ArgumentList '--selfcheck', 'dist\selfcheck' -PassThru
     $null = $check.Handle   # Without it the exit code is lost.

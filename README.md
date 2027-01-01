@@ -2,7 +2,7 @@
 
 Mac 菜单栏里的 Token 用量面板：看各个 AI 编程工具用了多少 Token、大约值多少钱。不用注册，不上传。
 
-Windows 版在 [windows](windows/README.md) 文件夹里，下面写的是 Mac 版。
+**Windows 版**：从[下载页](https://github.com/zhy-ai0626/TokenPanel/releases)下载，用法见 [windows/README.md](windows/README.md)。下面写的是 Mac 版。
 
 - **统计**：由打包在里面的 [tokscale](https://github.com/junhoyeo/tokscale) 4.29.0（MIT）读取本机记录。统计时用 macOS 的 `sandbox-exec` 禁止它联网。
 - **多久统计一次**：面板看得见时每 15 分钟，看不见但菜单栏显示数字时每 30 分钟，菜单栏只显示图标时不自动统计；低电量模式间隔加倍。打开面板时，太旧的数据会马上更新，较新的数据在后台低优先级重算。

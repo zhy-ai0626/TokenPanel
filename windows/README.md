@@ -4,7 +4,7 @@
 
 ## 安装和使用
 
-1. 解压 `TokenPanel-windows-x64.zip`，把整个 `TokenPanel` 文件夹放到固定的位置。`engine` 文件夹要和 `TokenPanel.exe` 放在一起。
+1. 从[下载页](https://github.com/zhy-ai0626/TokenPanel/releases)下载 `TokenPanel-windows-x64.zip` 并解压，把整个 `TokenPanel` 文件夹放到固定的位置。`engine` 文件夹要和 `TokenPanel.exe` 放在一起。
 2. 双击 `TokenPanel.exe`。程序没有购买代码签名，Windows 可能提示“已保护你的电脑”；确认文件来自本仓库后，点“更多信息”→“仍要运行”。
 3. 托盘图标可能收在任务栏的 `^` 里，拖到任务栏上就会一直显示。左键点图标打开面板，右键有菜单。关闭窗口后程序留在托盘，要退出请用菜单。
 
@@ -37,7 +37,7 @@ powershell -ExecutionPolicy Bypass -File windows\build.ps1
 
 脚本会下载 tokscale 并核对校验值、跑测试、打包、打开真正的窗口自检，最后生成 `windows\dist\TokenPanel-windows-x64.zip`。`-Only tests` 只跑测试，`-Only app` 只打包和自检。
 
-推送到 `windows` 分支时，GitHub Actions 会在 Windows 机器上做同样的事，再实际启动一次程序。截图在构建页面的 `selfcheck`，程序在 `TokenPanel-windows-x64`。
+推送到 `main` 或 `windows` 分支时，GitHub Actions 会在 Windows 机器上做同样的事，再实际启动一次程序。截图在构建页面的 `selfcheck`，程序在 `TokenPanel-windows-x64`。
 
 Mac 上也能编译和跑核心测试：`dotnet run --project windows/Tests`、`dotnet build windows/App`，但界面不能运行。
 

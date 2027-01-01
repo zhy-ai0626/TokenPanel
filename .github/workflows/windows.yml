@@ -1,7 +1,7 @@
 name: Windows
 on:
   push:
-    branches: [windows]
+    branches: [main, windows]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,4 +41,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TokenPanel-windows-x64
-          path: windows/dist/TokenPanel
+          path: windows/dist/TokenPanel-windows-x64.zip
+          compression-level: 0
