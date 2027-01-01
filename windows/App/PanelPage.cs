@@ -94,6 +94,9 @@ public sealed class PanelPage : ContentControl
             page.Add(Row(6, (Icon("\uE7BA", 13, Paint.Warn), 0), (Copyable(e.Text, 12, Paint.Warn), -1),
                 (store.NeedsRuntime ? Push(L("下载", "Download"), "runtime", () => Open(MissingRuntime.Download)).Tip(MissingRuntime.Download.ToString()) : null, 0)), gap);
         }
+        // A PC where tokscale never ran has no prices yet, and fetching them goes online, so the user decides.
+        else if (store.NeedsPrices)
+            page.Add(Row(8, (T(L("还没有价格表，所以算不出费用。", "There is no price list yet, so there are no costs."), 12, Paint.Soft, wrap: true), -1), (Push(L("下载价格表", "Download prices"), "prices", () => store.Refresh(prices: true)), 0)), gap);
         if (store.ShownAgents.Any()) page.Add(Limits(pie), gap);
         if (store.Report is { } r)
         {
@@ -146,7 +149,7 @@ public sealed class PanelPage : ContentControl
             var age = q != null && store.Now - q.Seen > TimeSpan.FromMinutes(20) ? L(ago + "的记录", "From " + ago) : null;
             var under = tight ? age : age ?? q?.Plan;
             var name = V(2, T(a.Name(), 12), under == null ? null : T(under, 10, Paint.Soft)).Tip(age ?? q?.Plan ?? a.Name());
-            name.VerticalAlignment = VerticalAlignment.Top;
+            name.VerticalAlignment = q == null ? VerticalAlignment.Center : VerticalAlignment.Top;
             all.Add(Row(12, (name, 92), (q != null ? Cells(q, tight) : Without(a), -1)), tight ? 6 : 10);
         }
         return Card(all, tight);

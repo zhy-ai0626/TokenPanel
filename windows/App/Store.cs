@@ -194,6 +194,8 @@ public sealed class Store
     }
 
     public Report? Report => Snap is { } s ? TokenPanel.Report.Make(s, Span, Only, Wall(Now)) : null;
+    /// Nothing at all has a price.
+    public bool NeedsPrices => !Busy && Snap is { } s && s.Days.Any(e => e.Usage.Unpriced > 0) && s.Days.All(e => e.Usage.Cost == 0);
     public Usage? Today => Snap is { } s ? TokenPanel.Report.Make(s, Span.Today, null, Wall(DateTimeOffset.UtcNow)).Total : null;
 
     // Limits

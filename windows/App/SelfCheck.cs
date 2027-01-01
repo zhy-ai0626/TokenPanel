@@ -144,7 +144,7 @@ public static partial class SelfCheck
             s.Options.Span = span; s.Options.ByCost = cost; s.Options.Pie = pie; s.Only = only;
             var p = new PanelPage(s);
             await Take(name, p, 540, 1900, () => p.FullHeight);
-            Check(p.ActualHeight > (pie ? 300 : 600) && p.ActualHeight < (pie ? 700 : 1500), $"{name}: {p.ActualHeight:F0} high");
+            Check(p.ActualHeight > (pie ? 300 : 600) && p.ActualHeight < (pie ? 900 : 1500), $"{name}: {p.ActualHeight:F0} high");
         }
         foreach (var en in new[] { false, true })
         {
@@ -222,6 +222,11 @@ public static partial class SelfCheck
 
             store.Span = Span.Last24h;
             Check(await Until(() => store.Snap?.Last != null, 60) && store.Report!.Models?.Count == 1 && store.Report.Total.Requests == 40, "24 hours by model");
+            // The one step of counting that goes online. Without a network this is only noted.
+            Check(store.NeedsPrices, "a new PC has no prices"); store.Refresh(prices: true);
+            await Until(() => !store.Busy, 100);
+            if (store.Error is { } e) log.AppendLine("note  no prices: " + e.Text); else Check(!store.NeedsPrices && store.Report!.Total.Cost > 0 && store.Note != null, $"prices arrive: {store.Report!.Total.Cost:F2}");
+            await Until(() => store.Snap?.Last != null, 60);
             store.Language = Language.En; Check(host.Window!.Content is PanelPage && English, "English"); await Pause(200);
             var high = host.Window.ActualHeight; store.Pie = true;
             Check(await Until(() => host.Window.ActualHeight < high - 80, 5), $"with pies the window shrinks: {high:F0} to {host.Window.ActualHeight:F0}"); await Pause(300); Desk(folder, "desktop-pies-en");
