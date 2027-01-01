@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>TokenPanel.Core</AssemblyName>
+    <RootNamespace>TokenPanel</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup><InternalsVisibleTo Include="Tests" /><InternalsVisibleTo Include="TokenPanel" /></ItemGroup>
+</Project>
